@@ -1,0 +1,60 @@
+{
+  "name": "spec2docs",
+  "version": "0.1.0",
+  "description": "Statically discover Playwright test files",
+  "license": "UNLICENSED",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "README.ru.md"
+  ],
+  "bin": {
+    "spec2docs": "./dist/cli.js"
+  },
+  "main": "./dist/index.cjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/cli.ts --format esm,cjs --dts --clean",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "corepack pnpm build && node tests/e2e/package.mjs"
+  },
+  "dependencies": {
+    "commander": "^14.0.0",
+    "tinyglobby": "^0.2.15",
+    "ts-morph": "^27.0.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/node": "^22.14.0",
+    "@vitest/coverage-v8": "^4.0.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.6.2",
+    "tsup": "^8.5.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.46.0",
+    "vitest": "^4.0.0"
+  }
+}

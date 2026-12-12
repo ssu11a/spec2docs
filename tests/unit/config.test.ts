@@ -1,0 +1,54 @@
+import { expect, it } from 'vitest';
+import { resolveConfig } from '../../src/config/index.js';
+import { defineConfig } from '../../src/index.js';
+
+it('uses discovery defaults and overrides individual fields in ascending priority', () => {
+  expect(resolveConfig([]).config).toEqual({
+    testDir: './tests',
+    testMatch: ['**/*.{spec,test}.ts'],
+    testIgnore: [],
+    tsconfig: './tsconfig.json',
+  });
+  const layers = [
+    { testDir: 'pw', testMatch: '**/*.pw.ts' },
+    defineConfig({ testDir: 'docs', testIgnore: ['**/slow.ts'] }),
+    { testDir: 'cli' },
+  ].map((values) => ({ values, sources: {}, diagnostics: [] }));
+  expect(resolveConfig(layers).config).toEqual({
+    testDir: 'cli',
+    testMatch: ['**/*.pw.ts'],
+    testIgnore: ['**/slow.ts'],
+    tsconfig: './tsconfig.json',
+  });
+});
+
+it('reports invalid fields with their source even when a later layer overrides them', () => {
+  const source = { filePath: 'spec2docs.config.ts', line: 2, column: 3 };
+  const result = resolveConfig([
+    {
+      values: { testDir: 42, testMatch: [], tsconfig: '  ' },
+      sources: { testDir: source },
+      diagnostics: [],
+    },
+    { values: { testDir: 'valid' }, sources: {}, diagnostics: [] },
+  ]);
+  expect(result.config).toBeUndefined();
+  expect(result.diagnostics).toEqual([
+    expect.objectContaining({
+      severity: 'error',
+      source,
+      message: expect.stringContaining('testDir'),
+    }),
+    expect.objectContaining({ message: expect.stringContaining('testMatch') }),
+    expect.objectContaining({ message: expect.stringContaining('tsconfig') }),
+  ]);
+});
+
+it('allows an empty ignore list to clear inherited exclusions', () => {
+  const layers = [{ testIgnore: '**/slow/**' }, { testIgnore: [] }].map((values) => ({
+    values,
+    sources: {},
+    diagnostics: [],
+  }));
+  expect(resolveConfig(layers).config?.testIgnore).toEqual([]);
+});
