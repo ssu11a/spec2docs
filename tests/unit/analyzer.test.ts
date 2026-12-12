@@ -122,3 +122,12 @@ it('preserves invalid primitive literals for field validation', () => {
   expect(layer.values).toStrictEqual({ testDir: false, tsconfig: null });
   expect(layer.diagnostics).toEqual([]);
 });
+
+it('reads traversal settings only from Spec2Docs without evaluating expressions', () => {
+  const text = 'export default {analysis: {maxDepth: 3}}';
+  expect(parseConfig(spec2docs, text, 'spec2docs').values).toEqual({ analysis: { maxDepth: 3 } });
+  expect(parseConfig(playwright, text, 'playwright').values).toEqual({});
+  expect(
+    parseConfig(spec2docs, 'export default {analysis:{maxDepth: getDepth()}}', 'spec2docs').values,
+  ).toStrictEqual({ analysis: { maxDepth: null } });
+});

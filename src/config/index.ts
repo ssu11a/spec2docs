@@ -7,6 +7,12 @@ const patterns = z
   .transform((value) => (Array.isArray(value) ? value : [value]));
 const schema = z
   .strictObject({
+    analysis: z
+      .strictObject({
+        maxDepth: z.number().int().positive(),
+        maxLoopIterations: z.number().int().positive(),
+      })
+      .partial(),
     testDir: pathOrGlob,
     testMatch: patterns.refine((list) => list.length > 0, 'Expected at least one pattern'),
     testIgnore: patterns,
@@ -44,7 +50,7 @@ export function resolveConfig(layers: ConfigLayer[]) {
       diagnostics.push({
         severity: 'error',
         code: 'C001',
-        message: `${field}: ${issue.message}`,
+        message: `${issue.path.join('.') || field}: ${issue.message}`,
         ...(source && { source }),
       });
     }

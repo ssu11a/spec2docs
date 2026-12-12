@@ -1,15 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import { analyzeFile } from '../analyzer/spec.js';
+import { analyzeProject } from '../analyzer/project.js';
 import { buildDocumentation } from '../documentation/index.js';
 import { writeJson } from '../exporters/json.js';
 import type { TestIR } from '../ir/index.js';
 import { parseConfig } from '../analyzer/index.js';
 import { resolveConfig } from '../config/index.js';
 import { discover } from '../discovery/index.js';
-import type { Config, ConfigLayer, CheckResult, Diagnostic } from '../types.js';
+import type { Config, ConfigLayer, CheckResult, Diagnostic, ResolvedConfig } from '../types.js';
 
-async function select(cwd: string, overrides: Config): Promise<CheckResult & { testDir?: string }> {
+async function select(
+  cwd: string,
+  overrides: Config,
+): Promise<CheckResult & { config?: ResolvedConfig }> {
   const layers: ConfigLayer[] = [];
   for (const kind of ['playwright', 'spec2docs'] as const) {
     const file = `${kind}.config.ts`;
@@ -34,7 +37,7 @@ async function select(cwd: string, overrides: Config): Promise<CheckResult & { t
     return {
       files: await discover(cwd, config),
       diagnostics,
-      testDir: relative(cwd, resolve(cwd, config.testDir)).split(sep).join('/') || '.',
+      config,
     };
   } catch (error) {
     diagnostics.push({
@@ -67,9 +70,9 @@ function unattachedResults(test: TestIR): Diagnostic[] {
 }
 
 export async function generate(cwd: string, overrides: Config, output: string) {
-  const { files, diagnostics, testDir } = await select(cwd, overrides);
-  if (!testDir) return { diagnostics, count: 0 };
-  const tests: TestIR[] = [];
+  const { files, diagnostics, config } = await select(cwd, overrides);
+  if (!config) return { diagnostics, count: 0 };
+  const inputs = new Map<string, string>();
   for (const file of files) {
     let text: string;
     try {
@@ -82,13 +85,14 @@ export async function generate(cwd: string, overrides: Config, output: string) {
       });
       return { diagnostics, count: 0 };
     }
-    const result = analyzeFile(file, text);
-    tests.push(...result.tests);
-    diagnostics.push(...result.diagnostics);
-    for (const test of result.tests) diagnostics.push(...unattachedResults(test));
+    inputs.set(file, text);
   }
+  const analysis = analyzeProject(cwd, inputs, config);
+  diagnostics.push(...analysis.diagnostics);
+  for (const test of analysis.tests) diagnostics.push(...unattachedResults(test));
   if (diagnostics.some((d) => d.severity === 'error')) return { diagnostics, count: 0 };
-  const doc = buildDocumentation(tests, testDir);
+  const testDir = relative(cwd, resolve(cwd, config.testDir)).split(sep).join('/') || '.';
+  const doc = buildDocumentation(analysis.tests, testDir);
   try {
     await writeJson(resolve(cwd, output), doc);
   } catch (error) {

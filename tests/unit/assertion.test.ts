@@ -110,3 +110,7 @@ it('accepts static bracket matcher names and rejects dynamic keys', () => {
   });
   expect(read("expect(x,'skip')[key](3)")).toBeUndefined();
 });
+
+it('resolves constant assertion options without executing the subject', () => {
+  expect(read("const options={message:'Ready'}; expect(1,options).toBe(1)")?.message).toBe('Ready');
+});

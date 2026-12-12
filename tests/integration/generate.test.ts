@@ -117,3 +117,13 @@ it('replaces only the output entry when it shares an inode with an input', async
   expect(await cli('--output', 'cases.json')).toBe(0);
   expect(readFileSync(path, 'utf8')).toBe(original);
 });
+
+it('warns when a discovered file has no recognized Playwright declarations', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(
+    join(cwd, 'tests/missing.spec.ts'),
+    "import {test} from '@missing'; test('Lost',()=>{});",
+  );
+  expect(await cli('--test-match', 'missing.spec.ts')).toBe(0);
+  expect(stderr.join(' ')).toMatch(/tests\/missing.spec.ts:1:1 warning A008.*Playwright/);
+});

@@ -7,7 +7,9 @@ export type Diagnostic = {
   testTitle?: string;
   callStack?: LocationRef[];
 };
+export type AnalysisOptions = { maxDepth?: number; maxLoopIterations?: number };
 export type Config = {
+  analysis?: AnalysisOptions;
   testDir?: string;
   testMatch?: string | string[];
   testIgnore?: string | string[];
@@ -20,6 +22,7 @@ export type ConfigLayer = {
   diagnostics: Diagnostic[];
 };
 export type ResolvedConfig = {
+  analysis?: AnalysisOptions;
   testDir: string;
   testMatch: string[];
   testIgnore: string[];

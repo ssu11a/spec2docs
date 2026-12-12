@@ -1,6 +1,7 @@
 import { Node, type CallExpression, type ArrowFunction, type FunctionExpression } from 'ts-morph';
 
-import { isPlaywrightImport, literal, staticMember, unwrap } from './syntax.js';
+import { evaluateMessage, type Bindings } from './evaluator.js';
+import { isPlaywrightImport, staticMember, unwrap } from './syntax.js';
 
 type Assertion = {
   matcher: string;
@@ -11,19 +12,10 @@ type Assertion = {
   callback?: ArrowFunction | FunctionExpression;
 };
 
-function readMessage(node: Node | undefined): string | undefined {
-  if (!Node.isObjectLiteralExpression(node)) return literal(node);
-  // A later spread or computed key could override an earlier message.
-  for (const field of node.getProperties().reverse()) {
-    if (Node.isSpreadAssignment(field)) return;
-    const key = field.getNameNode();
-    if (Node.isComputedPropertyName(key)) return;
-    if ((literal(key) ?? field.getName()) === 'message')
-      return Node.isPropertyAssignment(field) ? literal(field.getInitializer()) : undefined;
-  }
-}
-
-export function readAssertion(call: CallExpression): Assertion | undefined {
+export function readAssertion(
+  call: CallExpression,
+  bindings: Bindings = new Map(),
+): Assertion | undefined {
   const matcher = staticMember(call.getExpression());
   if (!matcher) return;
   const modifier = staticMember(matcher.target);
@@ -31,7 +23,7 @@ export function readAssertion(call: CallExpression): Assertion | undefined {
   const base = not ? modifier.target : matcher.target;
   if (!Node.isCallExpression(base)) return;
   const callee = base.getExpression();
-  const method = staticMember(callee);
+  const method = isPlaywrightImport(callee, 'expect') ? undefined : staticMember(callee);
   const variant = method?.name;
   if (variant !== undefined && variant !== 'soft' && variant !== 'poll') return;
   if (!isPlaywrightImport(method?.target ?? callee, 'expect')) return;
@@ -40,7 +32,7 @@ export function readAssertion(call: CallExpression): Assertion | undefined {
     matcher.name === 'toPass' && (Node.isArrowFunction(value) || Node.isFunctionExpression(value))
       ? value
       : undefined;
-  const message = readMessage(options);
+  const message = options ? evaluateMessage(options, bindings) : undefined;
   return {
     matcher: matcher.name,
     soft: variant === 'soft',

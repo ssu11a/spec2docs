@@ -61,7 +61,13 @@ try {
   write(
     'tsconfig.json',
     JSON.stringify({
-      compilerOptions: { strict: true, module: 'NodeNext', target: 'ES2022', types: ['node'] },
+      compilerOptions: {
+        strict: true,
+        module: 'NodeNext',
+        target: 'ES2022',
+        types: ['node'],
+        paths: { '@fixtures': ['./fixtures.ts'] },
+      },
     }),
   );
   for (const ext of ['mts', 'cts'])
@@ -84,7 +90,28 @@ try {
       });
     });`,
   );
-  write('tests/api/user.test.ts', marker);
+  write(
+    'fixtures.ts',
+    marker +
+      `
+    import {test as base,mergeTests,expect} from '@playwright/test';
+    class Table {
+      verify(name:string){expect(1,\`Product \${name} is present\`).toBe(1)}
+    }
+    class Cart {table=new Table()}
+    const ui=base.extend<{cart:Cart}>({cart: async ({},use)=>use(new Cart())});
+    export const test=mergeTests(ui,base);
+    `,
+  );
+  write(
+    'tests/api/user.test.ts',
+    marker +
+      `
+    import {test} from '@fixtures';
+    test('Products',async({cart})=>{
+      await test.step('Check',async()=>cart.table.verify('Blue Top'));
+    });`,
+  );
   write('tests/helpers.ts', marker);
   write(
     'playwright.config.ts',
@@ -104,11 +131,16 @@ try {
   npm(['run', '--silent', 'generate']);
   assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
   const { cases } = JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8'));
-  assert.equal(cases.length, 1);
-  assert.equal(cases[0].title, 'Cart');
-  assert.equal(cases[0].steps[0].title, 'Open');
+  assert.equal(cases.length, 2);
+  assert.equal(cases[0].title, 'Products');
+  const result = cases[0].steps[0].expectedResults[0];
+  assert.equal(result.description, 'Product Blue Top is present');
+  assert.equal(result.source.filePath, 'fixtures.ts');
+  assert.equal(result.callStack[0].filePath, 'tests/api/user.test.ts');
+  assert.equal(cases[1].title, 'Cart');
+  assert.equal(cases[1].steps[0].title, 'Open');
   assert.deepEqual(
-    cases[0].steps[0].expectedResults.map((r) => r.description),
+    cases[1].steps[0].expectedResults.map((r) => r.description),
     ['One item'],
   );
   write('spec2docs.config.ts', 'export default {testDir:42}');

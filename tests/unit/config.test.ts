@@ -52,3 +52,17 @@ it('allows an empty ignore list to clear inherited exclusions', () => {
   }));
   expect(resolveConfig(layers).config?.testIgnore).toEqual([]);
 });
+
+it('accepts a positive traversal depth and reports invalid nested settings', () => {
+  const layer = (maxDepth: number) => ({
+    values: { analysis: { maxDepth } },
+    sources: {},
+    diagnostics: [],
+  });
+  expect(resolveConfig([layer(3)]).config?.analysis).toEqual({ maxDepth: 3 });
+  for (const value of [0, 1.2]) {
+    expect(resolveConfig([layer(value)]).diagnostics).toMatchObject([
+      { severity: 'error', message: expect.stringContaining('analysis.maxDepth') },
+    ]);
+  }
+});

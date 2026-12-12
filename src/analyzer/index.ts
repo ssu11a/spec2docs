@@ -14,6 +14,21 @@ function unwrap(node: Node | undefined) {
   return node;
 }
 
+function analysisOptions(input: Node) {
+  const node = unwrap(input);
+  if (!Node.isObjectLiteralExpression(node)) return undefined;
+  const entries: [string, unknown][] = [];
+  for (const field of node.getProperties()) {
+    if (!Node.isPropertyAssignment(field)) return undefined;
+    const key = field.getNameNode();
+    entries.push([
+      Node.isStringLiteral(key) ? key.getLiteralValue() : field.getName(),
+      literal(field.getInitializerOrThrow()) ?? null,
+    ]);
+  }
+  return Object.fromEntries(entries);
+}
+
 function literal(input: Node): unknown {
   const node = unwrap(input);
   if (Node.isNullLiteral(node)) return null;
@@ -82,6 +97,11 @@ export function parseConfig(
     }
     const key = property.getNameNode();
     const name = Node.isStringLiteral(key) ? key.getLiteralValue() : property.getName();
+    if (kind === 'spec2docs' && name === 'analysis' && Node.isPropertyAssignment(property)) {
+      layer.values[name] = analysisOptions(property.getInitializerOrThrow()) ?? null;
+      layer.sources[name] = { filePath, ...file.getLineAndColumnAtPos(position) };
+      continue;
+    }
     if (!fields.has(name)) {
       if (kind === 'spec2docs') report(`Unknown configuration field: ${name}.`, position);
       continue;

@@ -211,3 +211,56 @@ it('resolves literal describe and step members while skipping computed methods',
     { suite: ['Cart'], title: 'Open', events: [{ title: 'Read' }] },
   ]);
 });
+
+it('resolves template step titles and messages through a helper with namespace imports', () => {
+  const result = analyzeFile(
+    path,
+    `import * as pw from 'playwright/test';
+ const name='Blue Top';
+ function verify(product:string){
+   pw.test.step(\`Open \${product}\`,()=>pw.expect(1,\`Visible: \${product}\`).toBe(1));
+ }
+ pw.test('Cart',()=>verify(name));`,
+  );
+  expect(result.tests[0]?.events).toMatchObject([
+    { title: 'Open Blue Top', events: [{ message: 'Visible: Blue Top' }] },
+  ]);
+  expect(result.diagnostics).toEqual([]);
+});
+
+it('expands static arrays in helper calls inside a step in iteration order', () => {
+  const result = analyze(`
+ const products=[{name:'Blue Top'},{name:'Men Tshirt'}];
+ function verify(item:{name:string}){expect(1,\`Found \${item.name}\`).toBe(1)}
+ test('Basket',()=>test.step('Read',()=>{for(const product of products)verify(product)}));`);
+  expect(result.tests[0]?.events).toMatchObject([
+    { events: [{ message: 'Found Blue Top' }, { message: 'Found Men Tshirt' }] },
+  ]);
+});
+
+it('rejects a dynamic loop that affects documentation but allows technical assertions', () => {
+  const result = analyze(`test('Review',()=>test.step('Read',()=>{
+  for(const entry of incoming)expect(entry).toBeTruthy();
+  for(const entry of incoming)expect(entry,'Item exists').toBeTruthy();
+ }));`);
+  expect(result.diagnostics).toMatchObject([
+    { code: 'A004', severity: 'error', source: { line: 4 } },
+  ]);
+});
+
+it('stops at unconditional exits while preserving calls in return expressions', () => {
+  const result = analyze(`
+ function f(){
+   for(const name of ['First','Second']){
+     expect(1,name).toBe(1);
+     break;
+     expect(1,'After break').toBe(1);
+   }
+   return expect(1,'Returned').toBe(1);
+   expect(1,'Unreachable').toBe(1);
+ }
+ test('Return',()=>test.step('Read',()=>{f();expect(1,'Next').toBe(1)}));`);
+  expect(result.tests[0]?.events).toMatchObject([
+    { events: [{ message: 'First' }, { message: 'Returned' }, { message: 'Next' }] },
+  ]);
+});
