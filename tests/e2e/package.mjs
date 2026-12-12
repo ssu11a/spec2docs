@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -21,7 +21,12 @@ try {
     'package.json',
     JSON.stringify({
       private: true,
-      scripts: { check: 'spec2docs check', types: 'tsc --noEmit', help: 'spec2docs --help' },
+      scripts: {
+        generate: 'spec2docs generate --format json --output cases.json',
+        check: 'spec2docs check',
+        types: 'tsc --noEmit',
+        help: 'spec2docs --help',
+      },
     }),
   );
   const latest = process.env.COMPAT === 'latest';
@@ -66,7 +71,19 @@ try {
     );
   mkdirSync(join(cwd, 'tests/api'), { recursive: true });
   const marker = "import {writeFileSync} from 'node:fs'; writeFileSync('executed','yes');";
-  write('tests/cart.spec.ts', marker);
+  write(
+    'tests/cart.spec.ts',
+    marker +
+      `
+    import {test, expect} from '@playwright/test';
+    test('Cart',async()=>{
+      await test.step('Open',async()=>{
+        await expect(async()=>{
+          expect(1, 'One item').toBe(1);
+        }).toPass();
+      });
+    });`,
+  );
   write('tests/api/user.test.ts', marker);
   write('tests/helpers.ts', marker);
   write(
@@ -84,6 +101,16 @@ try {
   ]);
   assert.match(output, /completeness is not checked/);
   assert.deepEqual(readdirSync(cwd), before);
+  npm(['run', '--silent', 'generate']);
+  assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
+  const { cases } = JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8'));
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].title, 'Cart');
+  assert.equal(cases[0].steps[0].title, 'Open');
+  assert.deepEqual(
+    cases[0].steps[0].expectedResults.map((r) => r.description),
+    ['One item'],
+  );
   write('spec2docs.config.ts', 'export default {testDir:42}');
   const invalid = spawnSync(process.execPath, ['node_modules/spec2docs/dist/cli.js', 'check'], {
     cwd,

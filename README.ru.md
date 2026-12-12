@@ -1,8 +1,8 @@
 # Spec2Docs
 
-**Версия 0.1.0** находит файлы тестов Playwright в проектах на TypeScript. [English](README.md)
+**Версия 0.2.0** создаёт тест-кейсы в формате JSON по шагам и проверкам Playwright Test на TypeScript. [English](README.md)
 
-`check` выводит найденные пути без выполнения тестов и файлов конфигурации. Команда пока не проверяет полноту кейсов и не создаёт документацию. При ошибке она возвращает ненулевой код.
+Spec2Docs читает исходники и конфигурацию статически. Он не запускает код проекта или браузер.
 
 ## Локальная установка
 
@@ -17,13 +17,62 @@ npm pack
 Перейдите в проект Playwright, подставьте путь к собранному архиву и выполните
 
 ```sh
-npm install --save-dev /path/to/spec2docs-0.1.0.tgz
-npx spec2docs check --help
-npx spec2docs check
-npx spec2docs check --test-dir e2e --test-match "**/*.spec.ts"
+npm install --save-dev /path/to/spec2docs-0.2.0.tgz
+npx spec2docs generate --help
 ```
 
-По умолчанию в выборку попадут `tests/cart.spec.ts` и `tests/api/user.test.ts`. Файл `tests/helpers.ts` будет пропущен.
+Чтобы сразу попробовать генерацию в репозитории Spec2Docs после сборки, выполните из его корня
+
+```sh
+node dist/cli.js generate --test-dir tests/fixtures/cart/tests
+```
+
+Откройте `docs/test-cases/cases.json`. В нём будет кейс «Удаление товара» из [примера](tests/fixtures/cart/tests/shop/cart.spec.ts).
+
+## Первый тест-кейс
+
+Сохраните пример в `tests/shop/cart.spec.ts`. Для наглядности значения проверок заданы прямо в тесте.
+
+```ts
+import { test, expect } from '@playwright/test';
+
+test.describe('Cart', () => {
+  test('Remove a product', async () => {
+    await test.step('Remove the item', async () => {
+      expect(1, 'The cart contains one item').toBe(1);
+      await test.step('Confirm removal', async () => {
+        expect.soft(false, { message: 'No error is displayed' }).not.toBeTruthy();
+      });
+      await expect.poll(() => 0, { message: 'The cart is empty' }).toBe(0);
+    });
+  });
+});
+```
+
+```sh
+npx spec2docs check
+npx spec2docs generate --format json --output cases.json
+```
+
+Команда `check` выводит найденные пути без записи файлов. По умолчанию обе команды ищут `**/*.{spec,test}.ts` в `./tests`. Они пока не проверяют полноту кейсов. Ошибки дают ненулевой код завершения.
+
+`generate` записывает один JSON-файл в UTF-8. Без аргументов путь равен `docs/test-cases/cases.json`. Укажите файл с расширением `.json`. **Повторная генерация заменяет содержимое файла.**
+
+В массиве `cases` найдите кейс `Remove a product` с путём набора `["shop", "Cart"]`. У шага `Remove the item` есть вложенные шаги в `steps` и результаты в `expectedResults`. Поле `order` задаёт общий порядок элементов обоих массивов внутри одного шага, начиная с нуля.
+
+| order | Поле | Содержимое |
+| --- | --- | --- |
+| 0 | `expectedResults[0].description` | The cart contains one item |
+| 1 | `steps[0].title` | Confirm removal |
+| 2 | `expectedResults[1].description` | The cart is empty |
+
+Результат `No error is displayed` относится к ближайшему шагу `Confirm removal` и имеет `order: 0` внутри него. Поле `source` указывает файл, строку и столбец исходного вызова.
+
+## Границы версии
+
+Импортируйте `test` и `expect` напрямую из `@playwright/test`. Используйте строковые литералы для названий и сообщений. Размещайте проверки внутри `test.step`. Сообщение можно передать строкой или через `{ message: '...' }`. Поддерживаются `expect.soft`, `.not`, `expect.poll` и вложенные проверки в `toPass`. Проверки без сообщения не попадают в результаты. Пустые шаги сохраняются.
+
+Вызовы Page Object и вспомогательных функций, псевдонимы импортов, вычисляемые строки, хуки, фикстуры и метаданные пока не раскрываются. Доступен только JSON.
 
 ## Настройки
 
@@ -43,19 +92,15 @@ export default defineConfig({
 
 Строковые шаблоны Playwright вида `*.test.ts` охватывают и вложенные каталоги. Для рекурсивного поиска в Spec2Docs и CLI используйте `**/*.test.ts`. Значение `testIgnore: []` отменяет унаследованные исключения. Поиск через tinyglobby учитывает регистр и по умолчанию пропускает скрытые файлы и каталоги. Регулярные выражения и динамические значения не поддерживаются.
 
-Пакет экспортирует `defineConfig` для ESM и CommonJS. Версии и команды проверки приведены в [руководстве разработчика](docs/development/setup.md).
+Пакет экспортирует `defineConfig` для ESM и CommonJS.
 
-## В планах
+## Проверки в репозитории
 
-1. Автор теста описывает действия в `test.step`, ожидаемые состояния в сообщениях `expect`, тестовые данные в аннотациях.
-2. Spec2Docs читает исходники и прослеживает вызовы Page Object и фикстур без запуска тестов.
-3. Команда `check` проверяет полноту кейсов. Команда `generate` создаёт файлы и перечисляет пропущенные кейсы с указанием причин.
-4. Пользователь импортирует файл в TMS. Хранить файл в репозитории автотестов не требуется.
-
-## Документация
-
-- [Замысел](docs/product/vision.md), [требования](docs/product/requirements.md), [соглашения для авторов тестов](docs/product/conventions.md), [сценарии использования](docs/product/use-cases.md).
-- [Архитектура](docs/architecture/overview.md), [анализ исходников](docs/architecture/static-analysis.md), [модель](docs/architecture/data-model.md), [диагностика](docs/architecture/diagnostics.md), [экспорт](docs/architecture/exporters.md).
-- [Дорожная карта](docs/development/roadmap.md), [спецификация первого этапа](docs/development/v0.1.0.md), [бэклог](docs/development/backlog.md), [стратегия тестирования](docs/development/testing-strategy.md).
-- [Архитектурные решения](docs/decisions/README.md), [инструкции для агентов](AGENTS.md).
-- [Работа с агентами](docs/development/agent-workflow.md)
+```sh
+corepack pnpm format:check
+corepack pnpm lint
+corepack pnpm typecheck
+corepack pnpm test
+corepack pnpm coverage
+corepack pnpm test:e2e
+```

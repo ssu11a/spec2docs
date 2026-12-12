@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "suite": ["shop", "Cart"],
+      "title": "Удаление товара",
+      "source": { "filePath": "tests/shop/cart.spec.ts", "line": 6, "column": 3 },
+      "callStack": [],
+      "tags": [],
+      "projects": [],
+      "modifiers": [],
+      "testData": {},
+      "customFields": {},
+      "preconditions": [],
+      "postconditions": [],
+      "steps": [
+        {
+          "title": "Открыть корзину",
+          "order": 0,
+          "source": { "filePath": "tests/shop/cart.spec.ts", "line": 7, "column": 11 },
+          "callStack": [],
+          "steps": [],
+          "expectedResults": []
+        },
+        {
+          "title": "Удалить товар",
+          "order": 1,
+          "source": { "filePath": "tests/shop/cart.spec.ts", "line": 8, "column": 11 },
+          "callStack": [],
+          "steps": [
+            {
+              "title": "Подтвердить",
+              "order": 1,
+              "source": { "filePath": "tests/shop/cart.spec.ts", "line": 11, "column": 13 },
+              "callStack": [],
+              "steps": [],
+              "expectedResults": [
+                {
+                  "description": "Ошибки нет",
+                  "order": 0,
+                  "source": { "filePath": "tests/shop/cart.spec.ts", "line": 12, "column": 9 },
+                  "callStack": []
+                }
+              ]
+            }
+          ],
+          "expectedResults": [
+            {
+              "description": "В корзине один товар",
+              "order": 0,
+              "source": { "filePath": "tests/shop/cart.spec.ts", "line": 9, "column": 7 },
+              "callStack": []
+            },
+            {
+              "description": "Корзина пуста",
+              "order": 2,
+              "source": { "filePath": "tests/shop/cart.spec.ts", "line": 14, "column": 13 },
+              "callStack": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
