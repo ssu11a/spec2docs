@@ -6,3 +6,4 @@ coverage/
 .pnpm-store/
 .codex
 /docs/
+AGENTS.md

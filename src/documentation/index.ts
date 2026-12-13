@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { EventIR, Origin, TestIR } from '../ir/index.js';
+import type { EventIR, Origin, TestIR, Metadata } from '../ir/index.js';
 
 export type ExpectedResult = Origin & { description: string; order: number };
 export type Step = Origin & {
@@ -8,20 +8,19 @@ export type Step = Origin & {
   steps: Step[];
   expectedResults: ExpectedResult[];
 };
-export type TestCase = Origin & {
-  suite: string[];
-  title: string;
-  description?: string;
-  priority?: string;
-  tags: string[];
-  projects: string[];
-  modifiers: string[];
-  testData: Record<string, string>;
-  customFields: Record<string, string>;
-  preconditions: Step[];
-  steps: Step[];
-  postconditions: Step[];
-};
+export type TestCase = Origin &
+  Metadata & {
+    suite: string[];
+    title: string;
+    tags: string[];
+    projects: string[];
+    modifiers: string[];
+    testData: Record<string, string>;
+    customFields: Record<string, string>;
+    preconditions: Step[];
+    steps: Step[];
+    postconditions: Step[];
+  };
 export type Documentation = { cases: TestCase[] };
 
 function buildStep(
@@ -45,24 +44,44 @@ function buildStep(
   return { source, callStack, title, order, steps, expectedResults };
 }
 
+function steps(events: EventIR[] = []) {
+  return events.filter((event) => event.kind === 'step').map(buildStep);
+}
+
 export function buildDocumentation(tests: TestIR[], testDir: string): Documentation {
   return {
-    cases: tests.map(({ source, callStack, suite, title, events }) => {
-      const directory = posix.relative(testDir, posix.dirname(source.filePath));
-      return {
+    cases: tests.map(
+      ({
         source,
         callStack,
+        suite,
         title,
-        suite: [...directory.split('/').filter(Boolean), ...suite],
-        tags: [],
-        projects: [],
-        modifiers: [],
-        testData: {},
-        customFields: {},
-        preconditions: [],
-        steps: events.filter((event) => event.kind === 'step').map(buildStep),
-        postconditions: [],
-      };
-    }),
+        diagnostics,
+        events,
+        preconditions,
+        postconditions,
+        modifiers,
+        projects,
+        testDir: root,
+        ...metadata
+      }) => {
+        const directory = posix.relative(root ?? testDir, posix.dirname(source.filePath));
+        return {
+          source,
+          callStack,
+          title,
+          suite: [...directory.split('/').filter(Boolean), ...suite],
+          tags: [],
+          projects: projects ?? [],
+          modifiers: modifiers ?? [],
+          testData: {},
+          customFields: {},
+          ...metadata,
+          preconditions: steps(preconditions),
+          steps: steps(events),
+          postconditions: steps(postconditions),
+        };
+      },
+    ),
   };
 }

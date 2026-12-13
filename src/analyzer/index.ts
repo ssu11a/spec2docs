@@ -1,7 +1,19 @@
-import { Node, Project } from 'ts-morph';
+import { Node, Project, type ObjectLiteralExpression } from 'ts-morph';
 import type { ConfigLayer } from '../types.js';
 
-const fields = new Set(['testDir', 'testMatch', 'testIgnore', 'tsconfig']);
+const shared = ['testDir', 'testMatch', 'testIgnore', 'tsconfig'];
+const projectFields = new Set(['testDir', 'testMatch', 'testIgnore', 'name', 'grep', 'grepInvert']);
+const fields = {
+  playwright: new Set([...shared, 'projects', 'grep', 'grepInvert']),
+  spec2docs: new Set([
+    ...shared,
+    'validation',
+    'analysis',
+    'annotations',
+    'excludeTags',
+    'excludeProjects',
+  ]),
+};
 
 function unwrap(node: Node | undefined) {
   while (
@@ -14,7 +26,7 @@ function unwrap(node: Node | undefined) {
   return node;
 }
 
-function analysisOptions(input: Node) {
+function objectOptions(input: Node): Record<string, unknown> | undefined {
   const node = unwrap(input);
   if (!Node.isObjectLiteralExpression(node)) return undefined;
   const entries: [string, unknown][] = [];
@@ -23,7 +35,9 @@ function analysisOptions(input: Node) {
     const key = field.getNameNode();
     entries.push([
       Node.isStringLiteral(key) ? key.getLiteralValue() : field.getName(),
-      literal(field.getInitializerOrThrow()) ?? null,
+      Node.isObjectLiteralExpression(unwrap(field.getInitializerOrThrow()))
+        ? (objectOptions(field.getInitializerOrThrow()) ?? null)
+        : (literal(field.getInitializerOrThrow()) ?? null),
     ]);
   }
   return Object.fromEntries(entries);
@@ -31,6 +45,15 @@ function analysisOptions(input: Node) {
 
 function literal(input: Node): unknown {
   const node = unwrap(input);
+  if (Node.isRegularExpressionLiteral(node)) {
+    const text = node.getText();
+    const slash = text.lastIndexOf('/');
+    try {
+      return new RegExp(text.slice(1, slash), text.slice(slash + 1));
+    } catch {
+      return undefined;
+    }
+  }
   if (Node.isNullLiteral(node)) return null;
   if (Node.isFalseLiteral(node) || Node.isTrueLiteral(node)) return node.getLiteralValue();
   if (
@@ -87,36 +110,61 @@ export function parseConfig(
     return layer;
   }
 
-  for (const property of options.getProperties()) {
-    const position = property.getStart();
-    if (Node.isSpreadAssignment(property) || Node.isComputedPropertyName(property.getNameNode())) {
-      report('A spread or computed key may override earlier configuration fields.', position);
-      layer.values = {};
-      layer.sources = {};
-      continue;
+  function readFields(object: ObjectLiteralExpression, index?: number): Record<string, unknown> {
+    let values: Record<string, unknown> = {};
+    const allowed = index === undefined ? fields[kind] : projectFields;
+    for (const property of object.getProperties()) {
+      const position = property.getStart();
+      if (
+        Node.isSpreadAssignment(property) ||
+        Node.isComputedPropertyName(property.getNameNode())
+      ) {
+        report('A spread or computed key may override earlier configuration fields.', position);
+        values = {};
+        if (index === undefined) layer.sources = {};
+        continue;
+      }
+      const key = property.getNameNode();
+      const name = Node.isStringLiteral(key) ? key.getLiteralValue() : property.getName();
+      if (!allowed.has(name)) {
+        if (kind === 'spec2docs') report(`Unknown configuration field: ${name}.`, position);
+        continue;
+      }
+      const input = Node.isPropertyAssignment(property)
+        ? property.getInitializerOrThrow()
+        : undefined;
+      const before = layer.diagnostics.length;
+      const value = input && readValue(name, input);
+      if (value === undefined) {
+        delete values[name];
+        if (index === undefined) delete layer.sources[name];
+        if (layer.diagnostics.length > before) continue;
+        report(
+          `Cannot statically read ${index === undefined ? '' : 'projects[' + index + '].'}${name}.`,
+          position,
+        );
+        continue;
+      }
+      values[name] = value;
+      if (index === undefined)
+        layer.sources[name] = { filePath, ...file.getLineAndColumnAtPos(position) };
     }
-    const key = property.getNameNode();
-    const name = Node.isStringLiteral(key) ? key.getLiteralValue() : property.getName();
-    if (kind === 'spec2docs' && name === 'analysis' && Node.isPropertyAssignment(property)) {
-      layer.values[name] = analysisOptions(property.getInitializerOrThrow()) ?? null;
-      layer.sources[name] = { filePath, ...file.getLineAndColumnAtPos(position) };
-      continue;
-    }
-    if (!fields.has(name)) {
-      if (kind === 'spec2docs') report(`Unknown configuration field: ${name}.`, position);
-      continue;
-    }
-    const value = Node.isPropertyAssignment(property)
-      ? literal(property.getInitializerOrThrow())
-      : undefined;
-    if (value === undefined) {
-      delete layer.values[name];
-      delete layer.sources[name];
-      report(`Cannot statically read ${name}.`, position);
-      continue;
-    }
-    layer.values[name] = value;
-    layer.sources[name] = { filePath, ...file.getLineAndColumnAtPos(position) };
+    return values;
   }
+  function readValue(name: string, input: Node): unknown {
+    if (name === 'validation' || name === 'annotations' || name === 'analysis')
+      return objectOptions(input) ?? null;
+    if (name !== 'projects') return literal(input);
+    const array = unwrap(input);
+    if (!Node.isArrayLiteralExpression(array)) return;
+    const projects: Record<string, unknown>[] = [];
+    for (const [index, entry] of array.getElements().entries()) {
+      const project = unwrap(entry);
+      if (Node.isObjectLiteralExpression(project)) projects.push(readFields(project, index));
+      else report(`Cannot statically read projects[${index}].`, entry.getStart());
+    }
+    return projects.length || !array.getElements().length ? projects : undefined;
+  }
+  layer.values = readFields(options);
   return layer;
 }

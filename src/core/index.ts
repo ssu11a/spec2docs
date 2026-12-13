@@ -3,16 +3,26 @@ import { join, relative, resolve, sep } from 'node:path';
 import { analyzeProject } from '../analyzer/project.js';
 import { buildDocumentation } from '../documentation/index.js';
 import { writeJson } from '../exporters/json.js';
-import type { TestIR } from '../ir/index.js';
+import {validateCase} from '../validation/index.js';
+import type {Documentation} from '../documentation/index.js';
 import { parseConfig } from '../analyzer/index.js';
 import { resolveConfig } from '../config/index.js';
-import { discover } from '../discovery/index.js';
-import type { Config, ConfigLayer, CheckResult, Diagnostic, ResolvedConfig } from '../types.js';
+import { discoverProjects } from '../discovery/index.js';
+import type {
+  Config,
+  ConfigLayer,
+  CheckResult,
+  Diagnostic,
+  ProjectSelection,
+  ResolvedConfig,
+} from '../types.js';
 
 async function select(
   cwd: string,
   overrides: Config,
-): Promise<CheckResult & { config?: ResolvedConfig }> {
+): Promise<
+  CheckResult & { config?: ResolvedConfig; selections?: Map<string, ProjectSelection[]> }
+> {
   const layers: ConfigLayer[] = [];
   for (const kind of ['playwright', 'spec2docs'] as const) {
     const file = `${kind}.config.ts`;
@@ -34,11 +44,8 @@ async function select(
   ]);
   if (!config) return { files: [], diagnostics };
   try {
-    return {
-      files: await discover(cwd, config),
-      diagnostics,
-      config,
-    };
+    const selections = await discoverProjects(cwd, config);
+    return { selections, files: [...selections.keys()], diagnostics, config };
   } catch (error) {
     diagnostics.push({
       severity: 'error',
@@ -49,29 +56,9 @@ async function select(
   }
 }
 
-export async function check(cwd: string, overrides: Config = {}): Promise<CheckResult> {
-  const { files, diagnostics } = await select(cwd, overrides);
-  return { files, diagnostics };
-}
-
-function unattachedResults(test: TestIR): Diagnostic[] {
-  const warnings: Diagnostic[] = [];
-  for (const event of test.events) {
-    if (event.kind !== 'expect' || !event.message?.trim()) continue;
-    warnings.push({
-      severity: 'warning',
-      code: 'D003',
-      source: event.source,
-      testTitle: [...test.suite, test.title].join(' > '),
-      message: 'Assertion outside a step was omitted from JSON.',
-    });
-  }
-  return warnings;
-}
-
-export async function generate(cwd: string, overrides: Config, output: string) {
-  const { files, diagnostics, config } = await select(cwd, overrides);
-  if (!config) return { diagnostics, count: 0 };
+async function prepare(cwd:string, overrides:Config):Promise<CheckResult & {document?:Documentation}> {
+ const { files, diagnostics, config, selections } = await select(cwd, overrides);
+ if (!config || !selections) return { files, diagnostics };
   const inputs = new Map<string, string>();
   for (const file of files) {
     let text: string;
@@ -83,18 +70,36 @@ export async function generate(cwd: string, overrides: Config, output: string) {
         code: 'F002',
         message: `Cannot read ${file}: ${String(error)}`,
       });
-      return { diagnostics, count: 0 };
+      return {files,diagnostics};
     }
     inputs.set(file, text);
   }
-  const analysis = analyzeProject(cwd, inputs, config);
+  const analysis = analyzeProject(cwd, inputs, config, selections);
   diagnostics.push(...analysis.diagnostics);
-  for (const test of analysis.tests) diagnostics.push(...unattachedResults(test));
-  if (diagnostics.some((d) => d.severity === 'error')) return { diagnostics, count: 0 };
-  const testDir = relative(cwd, resolve(cwd, config.testDir)).split(sep).join('/') || '.';
-  const doc = buildDocumentation(analysis.tests, testDir);
+
+ if(diagnostics.some(d=>d.severity==='error'))return {files,diagnostics};
+ const testDir = relative(cwd, resolve(cwd, config.testDir)).split(sep).join('/') || '.';
+ const {cases}=buildDocumentation(analysis.tests,testDir);
+ const valid=cases.filter((test,index)=>{
+   const ir=analysis.tests[index]!;
+   const issues=[...(ir.diagnostics??[]),...validateCase(test,ir)];
+   const testTitle=[...test.suite,test.title].join(' > ');
+   for(const issue of issues)diagnostics.push({...issue,testTitle,testSource:test.source});
+   return !issues.some(issue=>issue.severity==='error');
+ });
+ return {files,diagnostics,document:{cases:valid},summary:{found:cases.length,skipped:cases.length-valid.length}};
+}
+
+export async function check(cwd: string, overrides: Config = {}): Promise<CheckResult> {
+ const {files,diagnostics,summary}=await prepare(cwd,overrides);
+ return {files,diagnostics,...(summary&&{summary})};
+}
+
+export async function generate(cwd: string, overrides: Config, output: string) {
+ const {document,diagnostics,summary}=await prepare(cwd,overrides);
+ if(!document)return {diagnostics,count:0};
   try {
-    await writeJson(resolve(cwd, output), doc);
+    await writeJson(resolve(cwd, output), document);
   } catch (error) {
     diagnostics.push({
       severity: 'error',
@@ -103,5 +108,5 @@ export async function generate(cwd: string, overrides: Config, output: string) {
     });
     return { diagnostics, count: 0 };
   }
-  return { diagnostics, count: doc.cases.length };
+  return { diagnostics, count: document.cases.length,summary };
 }

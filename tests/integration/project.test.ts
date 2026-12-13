@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync,mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, onTestFinished } from 'vitest';
-import { generate } from '../../src/core/index.js';
+import { check,generate } from '../../src/core/index.js';
 import type { Documentation } from '../../src/documentation/index.js';
 
 function setup() {
@@ -14,6 +14,7 @@ function setup() {
     writeFileSync(target, text);
   }
   return {
+    cwd,
     write,
     run: (tsconfig?: string) => generate(cwd, tsconfig ? { tsconfig } : {}, 'cases.json'),
     read: () => JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8')) as Documentation,
@@ -165,4 +166,102 @@ it('stops static expansion at the configured loop limit instead of truncating ou
     `import {test,expect} from '@playwright/test'; test('List',()=>test.step('Read',()=>{for(const x of ['a','b'])expect(1,x).toBe(1)}));`,
   );
   expect((await run()).diagnostics).toMatchObject([{ code: 'A005', severity: 'error' }]);
+});
+
+it('bounds nested parameter sets for one declaration', async () => {
+  const { write, run } = setup();
+  write('spec2docs.config.ts', 'export default {analysis:{maxParameterizedCases:3}}');
+  write(
+    'tests/list.spec.ts',
+    `import {test} from '@playwright/test'; for(const p of [1,2]) [3,4].forEach(q=>test('Same',()=>{}));`,
+  );
+  expect((await run()).diagnostics).toMatchObject([{ code: 'A005', severity: 'error' }]);
+});
+
+it('merges project matches per row and filters inherited tags before analyzing callbacks', async () => {
+  const { write, run, read } = setup();
+  write(
+    'playwright.config.ts',
+    `export default {projects:[
+  {name:'web',testDir:'tests/ui',grep:/@shop/},
+  {name:'mobile',testMatch:/ui\\/.*spec\\.ts$/,grepInvert:/@desktop/},
+  {name:'setup'}
+ ]}`,
+  );
+  write(
+    'spec2docs.config.ts',
+    `export default {excludeTags:['@private'],excludeProjects:['setup'],
+ annotations:{priority:'level',customFields:{component:'area'}}}`,
+  );
+  write(
+    'tests/ui/cart.spec.ts',
+    `import {test} from '@playwright/test';
+ test.describe('Cart',{tag:'@shop',annotation:{type:'level',description:'P1'}},()=>{
+ for(const item of ['One','Two'])test('Same',{annotation:{type:'area',description:item}},()=>test.step(item,()=>{}));
+ test('Same',{tag:'@desktop'},()=>{});
+ test.describe('Hidden',{tag:'@private'},()=>test('Lost',()=>unresolved()));
+ });`,
+  );
+  expect(await run()).toEqual({ count: 3, diagnostics: [] });
+  expect(read().cases).toMatchObject([
+    {
+      title: 'Same',
+      suite: ['Cart'],
+      projects: ['web', 'mobile'],
+      priority: 'P1',
+      customFields: { component: 'One' },
+    },
+    {
+      title: 'Same',
+      suite: ['Cart'],
+      projects: ['web', 'mobile'],
+      priority: 'P1',
+      customFields: { component: 'Two' },
+    },
+    { title: 'Same', suite: ['Cart'], projects: ['web'] },
+  ]);
+});
+it('discards excluded suites before dynamic loops and counts only selected rows', async () => {
+  const { write, run } = setup();
+  write(
+    'spec2docs.config.ts',
+    "export default {excludeTags:['@private'],analysis:{maxParameterizedCases:1}}",
+  );
+  write('playwright.config.ts', 'export default {grep:/Visible/}');
+  write(
+    'tests/filter.spec.ts',
+    `import {test} from '@playwright/test';
+ test.describe('Hidden',{tag:'@private'},()=>{for(const r of rows()) test('Hidden',()=>{})});
+ for(const title of ['Visible','Hidden']) test(title,()=>{});`,
+  );
+  expect(await run()).toEqual({ count: 1, diagnostics: [] });
+});
+
+it('isolates analysis errors per row even for identical titles and locations',async()=>{
+ const {write,run,read}=setup();
+ write('tests/shop/list.spec.ts',`import {test,expect} from '@playwright/test';
+ test.describe('Cart',()=>{
+ for(const item of [[1],[1,2]])test('Same',()=>test.step('Read',()=>{
+ expect(1,'Visible').toBe(1);
+ for(const x of item)expect(1,'Item').toBe(1);
+ }));
+ });`);
+ write('spec2docs.config.ts','export default {analysis:{maxLoopIterations:1}}');
+ expect(await run()).toMatchObject({count:1,summary:{found:2,skipped:1},diagnostics:[{code:'A005',testTitle:'shop > Cart > Same',testSource:{line:3},source:{line:5}}]});
+ expect(read().cases).toHaveLength(1);
+ expect(read().cases[0]?.steps[0]?.expectedResults).toHaveLength(2);
+});
+
+it('uses the same rule levels for check and generate without writing diagnostics to JSON',async()=>{
+ const {cwd,write,run,read}=setup();
+ write('spec2docs.config.ts',`export default {validation:{'missing-results':'warn','missing-steps':'off','unresolved-call':'error'}}`);
+ write('tests/data.spec.ts',`import {test,expect} from '@playwright/test';
+ test('Empty',()=>{});
+ test('Broken',()=>test.step('Read',()=>{missing();expect(1,'OK').toBe(1)}));`);
+ const result=await check(cwd);
+ expect(result.diagnostics).toMatchObject([{code:'D002',severity:'warning',testTitle:'Empty'},{code:'A001',severity:'error',testTitle:'Broken'}]);
+ expect(existsSync(join(cwd,'cases.json'))).toBe(false);
+ expect(await run()).toEqual({count:1,summary:{found:2,skipped:1},diagnostics:result.diagnostics});
+ expect(read().cases.map(c=>c.title)).toEqual(['Empty']);
+ expect(read().cases[0]).not.toHaveProperty('diagnostics');
 });

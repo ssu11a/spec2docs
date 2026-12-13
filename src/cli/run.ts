@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { check, generate } from '../core/index.js';
-import type { Config, Diagnostic } from '../types.js';
+import type { CheckResult, Config, Diagnostic, LocationRef } from '../types.js';
 
 function discoveryOptions(command: Command) {
   return command
@@ -8,6 +8,10 @@ function discoveryOptions(command: Command) {
     .option('--test-match <glob>', 'Include files matching this glob')
     .option('--test-ignore <glob>', 'Exclude files matching this glob')
     .option('--tsconfig <path>', 'TypeScript configuration path');
+}
+
+function position(source:LocationRef){
+  return `${source.filePath}:${source.line}:${source.column}`;
 }
 
 export async function run(
@@ -18,27 +22,34 @@ export async function run(
 ) {
   let status = 0;
   function report(diagnostics: Diagnostic[]) {
-    for (const { severity, code, message, source, testTitle } of diagnostics) {
-      const position = source ? `${source.filePath}:${source.line}:${source.column} ` : '';
+    for (const { severity, code, message, source, testTitle, testSource, callStack } of diagnostics) {
+      const origin=source?`${position(source)} `:'';
       const title = testTitle ? `[${testTitle}] ` : '';
-      err(`${position}${severity} ${code} ${title}${message}`);
+      const context=severity==='error'&&testSource ? `Skipped ${title}(${position(testSource)}) — ` : title;
+      err(`${context}${origin}${severity} ${code} ${message}`);
+      for(const location of callStack?.toReversed()??[])err(`  called from ${position(location)}`);
       if (severity === 'error') status = 1;
     }
+  }
+  function totals(summary: NonNullable<CheckResult['summary']>,diagnostics:Diagnostic[], action:'Valid'|'Generated'){
+    const {found,skipped}=summary;
+    const warnings=diagnostics.filter(d=>d.severity==='warning').length;
+    out(`Found ${found} | ${action} ${found-skipped} | Skipped ${skipped} | Warnings ${warnings}`);
   }
   const program = new Command()
     .name('spec2docs')
     .description('Discover Playwright tests and generate JSON test cases');
   discoveryOptions(program.command('check'))
-    .description('List files only. Test case completeness is not checked.')
+    .description('Validate test cases without writing documentation.')
     .action(async (options: Config) => {
       const result = await check(cwd, options);
       report(result.diagnostics);
-      if (status) return;
+      if (!result.summary) return;
       for (const file of result.files) out(file);
-      out(`Found ${result.files.length} file(s). Test case completeness is not checked.`);
+      totals(result.summary,result.diagnostics,'Valid');
     });
   discoveryOptions(program.command('generate'))
-    .description('Write test cases as JSON without completeness validation.')
+    .description('Validate test cases and write valid cases as JSON.')
     .option('--format <format>', 'Output format', 'json')
     .option('--output <path>', 'JSON file', 'docs/test-cases/cases.json')
     .action(async ({ format, output, ...options }: Config & { format: string; output: string }) => {
@@ -55,10 +66,9 @@ export async function run(
       }
       const result = await generate(cwd, options, output);
       report(result.diagnostics);
-      if (!status)
-        out(
-          `Generated ${result.count} case(s) in ${output}. Test case completeness is not checked.`,
-        );
+      if (!result.summary) return;
+      out(`Generated ${result.count} case(s) in ${output}.`);
+      totals(result.summary,result.diagnostics,'Generated');
     });
   await program.parseAsync(args, { from: 'user' });
   return status;

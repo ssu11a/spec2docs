@@ -99,7 +99,11 @@ try {
       verify(name:string){expect(1,\`Product \${name} is present\`).toBe(1)}
     }
     class Cart {table=new Table()}
-    const ui=base.extend<{cart:Cart}>({cart: async ({},use)=>use(new Cart())});
+    const ui=base.extend<{cart:Cart}>({cart: async ({},use)=>{
+      await base.step('Prepare',async()=>{});
+      await use(new Cart());
+      await base.step('Cleanup',async()=>{});
+    }});
     export const test=mergeTests(ui,base);
     `,
   );
@@ -108,7 +112,8 @@ try {
     marker +
       `
     import {test} from '@fixtures';
-    test('Products',async({cart})=>{
+    test.beforeEach(async()=>test.step('Open',async()=>{}));
+    test('Products',{tag:'@api',annotation:{type:'priority',description:'P1'}},async({cart})=>{
       await test.step('Check',async()=>cart.table.verify('Blue Top'));
     });`,
   );
@@ -116,7 +121,7 @@ try {
   write(
     'playwright.config.ts',
     marker +
-      "import {defineConfig} from '@playwright/test'; export default defineConfig({testDir:'tests'});",
+      "import {defineConfig} from '@playwright/test'; export default defineConfig({testDir:'tests',projects:[{name:'web'},{name:'mobile'}]});",
   );
   npm(['run', '--silent', 'types']);
   const before = readdirSync(cwd);
@@ -133,6 +138,17 @@ try {
   const { cases } = JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8'));
   assert.equal(cases.length, 2);
   assert.equal(cases[0].title, 'Products');
+  assert.deepEqual(cases[0].projects, ['web', 'mobile']);
+  assert.deepEqual(cases[0].tags, ['@api']);
+  assert.equal(cases[0].priority, 'P1');
+  assert.deepEqual(
+    cases[0].preconditions.map((s) => s.title),
+    ['Open', 'Prepare'],
+  );
+  assert.deepEqual(
+    cases[0].postconditions.map((s) => s.title),
+    ['Cleanup'],
+  );
   const result = cases[0].steps[0].expectedResults[0];
   assert.equal(result.description, 'Product Blue Top is present');
   assert.equal(result.source.filePath, 'fixtures.ts');

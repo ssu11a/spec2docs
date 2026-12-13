@@ -66,3 +66,27 @@ it('accepts a positive traversal depth and reports invalid nested settings', () 
     ]);
   }
 });
+
+it('accepts a typed subset of documented rules with error, warn and off levels', () => {
+  const values = defineConfig({
+    validation: { 'missing-steps': 'off', 'missing-results': 'warn', 'unresolved-call': 'error' },
+  });
+  const result = resolveConfig([{ values, sources: {}, diagnostics: [] }]);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.config?.validation).toEqual(values.validation);
+});
+
+it.each([
+  ['missing-step', 'warn'],
+  ['missing-steps', 'warning'],
+  ['__proto__', 'off'],
+])('reports invalid validation rule %s or level %s with its source', (name, level) => {
+  const source = { filePath: 'spec2docs.config.ts', line: 2, column: 3 };
+  const result = resolveConfig([
+    { values: { validation: { [name]: level } }, sources: { validation: source }, diagnostics: [] },
+  ]);
+  expect(result.config).toBeUndefined();
+  expect(result.diagnostics).toMatchObject([
+    { code: 'C001', severity: 'error', source, message: expect.stringContaining(name) },
+  ]);
+});

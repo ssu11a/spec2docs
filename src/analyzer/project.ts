@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Project, ts } from 'ts-morph';
 import type { Analysis } from '../ir/index.js';
-import type { ResolvedConfig } from '../types.js';
+import { selectProjects } from '../discovery/index.js';
+import type { ProjectSelection, ResolvedConfig } from '../types.js';
 import { CallResolver } from './resolver.js';
 import { analyzeSource } from './spec.js';
 
@@ -10,6 +11,7 @@ export function analyzeProject(
   cwd: string,
   inputs: Map<string, string>,
   config: ResolvedConfig,
+  selections: Map<string, ProjectSelection[]>,
 ): Analysis {
   const path = resolve(cwd, config.tsconfig);
   const hasConfig = existsSync(path);
@@ -42,8 +44,30 @@ export function analyzeProject(
   const resolver = new CallResolver();
   const analysis: Analysis = { tests: [], diagnostics: [] };
   for (const { file, filePath } of files) {
-    const result = analyzeSource(file, filePath, cwd, resolver, config.analysis);
-    if (!result.tests.length && !result.diagnostics.some((d) => d.severity === 'error')) {
+    let recognized = false;
+    const result = analyzeSource(
+      file,
+      filePath,
+      cwd,
+      resolver,
+      config.analysis,
+      config.annotations,
+      {
+        exclude({ tags }) {
+          const excluded = tags?.some((tag) => config.excludeTags?.includes(tag)) ?? false;
+          if (excluded) recognized = true;
+          return excluded;
+        },
+        select(candidate) {
+          recognized = true;
+          return selectProjects(selections.get(filePath) ?? [], {
+            ...candidate,
+            source: { filePath },
+          });
+        },
+      },
+    );
+    if (!recognized && !result.diagnostics.some((d) => d.severity === 'error')) {
       analysis.diagnostics.push({
         severity: 'warning',
         code: 'A008',

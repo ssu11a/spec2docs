@@ -21,6 +21,7 @@ test(\`Checkout\`, {tag: '@shop'}, function () {});`);
       },
       {
         title: 'Checkout',
+        tags: ['@shop'],
         suite: [],
         events: [],
         source: { filePath: path, line: 4, column: 1 },

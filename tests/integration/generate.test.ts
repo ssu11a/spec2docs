@@ -82,20 +82,21 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   },
 );
 
-it('uses discovery overrides and warns about described assertions outside steps', async () => {
-  const { cwd, cli, stderr } = setup();
+it('reports all reasons for a skip and exports valid siblings under a discovery override', async () => {
+  const { cwd, cli, stdout, stderr } = setup();
   writeFileSync(
     join(cwd, 'tests/shop/a.spec.ts'),
     `import {test, expect} from '@playwright/test';
 test('First',()=>{expect(1,'Outside').toBe(1);expect(1).toBe(1)});`,
   );
-  expect(await cli('--test-dir', 'tests/shop')).toBe(0);
-  expect(stderr).toEqual([
-    expect.stringMatching(/a.spec.ts:2:.*warning D003.*First.*outside.*step/i),
-  ]);
+  expect(await cli('--test-dir', 'tests/shop')).toBe(1);
+  expect(stdout).toContain('Found 2 | Generated 1 | Skipped 1 | Warnings 0');
+  expect(stderr.join(' ')).toContain('Skipped [First] (tests/shop/a.spec.ts:2:1)');
+  expect(stderr.join(' ')).toMatch(/a.spec.ts:2:.*error D003/i);
+  expect(stderr.join(' ')).toContain('error D001');
+  expect(stderr.join(' ')).toContain('error D002');
   const doc = JSON.parse(readFileSync(join(cwd, 'docs/test-cases/cases.json'), 'utf8'));
   expect(doc.cases).toMatchObject([
-    { title: 'First', suite: [], steps: [] },
     { title: 'Удаление товара', suite: ['Cart'] },
   ]);
 });

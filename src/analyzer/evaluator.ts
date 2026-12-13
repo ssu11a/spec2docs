@@ -3,10 +3,12 @@ import {
   SyntaxKind,
   VariableDeclarationKind,
   type ParameterDeclaration,
+  type CallExpression,
   type ForOfStatement,
   type ObjectLiteralExpression,
 } from 'ts-morph';
-import { literal, unwrap } from './syntax.js';
+import { CallResolver } from './resolver.js';
+import { literal, staticMember, unwrap } from './syntax.js';
 
 class ObjectValue extends Map<string, Value | undefined> {
   hasUnknownKeys = false;
@@ -67,7 +69,11 @@ function arithmetic(left: Value | undefined, op: string, right: Value | undefine
 class Evaluator {
   private readonly memo = new Map<Node, Value | undefined>();
 
-  constructor(private readonly bindings: Bindings) {}
+  constructor(
+    private readonly bindings: Bindings,
+    private readonly resolver?: CallResolver,
+    private readonly active: Node[] = [],
+  ) {}
 
   private declaration(declaration: Node | undefined): Value | undefined {
     if (!declaration) return;
@@ -130,6 +136,34 @@ class Evaluator {
   }
 
   private evaluate(node: Node): Value | undefined {
+    if (Node.isCallExpression(node) && this.resolver) {
+      const fn = this.resolver.resolve(node);
+      if (
+        !fn ||
+        fn === 'external' ||
+        fn.isAsync() ||
+        this.active.includes(fn) ||
+        this.active.length >= 20
+      )
+        return;
+      let expression: Node | undefined = fn.getBody();
+      if (Node.isBlock(expression)) {
+        const statements = expression.getStatements();
+        const last = statements.pop();
+        if (
+          !Node.isReturnStatement(last) ||
+          !statements.every(
+            (statement) =>
+              Node.isVariableStatement(statement) &&
+              statement.getDeclarationKind() === VariableDeclarationKind.Const,
+          )
+        )
+          return;
+        expression = last.getExpression();
+      }
+      const bindings = bindArguments(fn.getParameters(), node.getArguments(), this.bindings, this);
+      return new Evaluator(bindings, this.resolver, [...this.active, fn]).read(expression);
+    }
     if (Node.isIdentifier(node)) {
       const symbol = node.getSymbol();
       return this.declaration((symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations()[0]);
@@ -159,9 +193,8 @@ class Evaluator {
           if (!Array.isArray(value)) return;
           array.push(...value);
         } else {
-          const value = this.read(field);
-          if (value === undefined) return;
-          array.push(value);
+          // Preserve known entries and positions even when a sibling is dynamic.
+          array.push(this.read(field));
         }
       }
       return array;
@@ -207,8 +240,15 @@ export function bindParameters(
   args: Node[],
   parent: Bindings,
 ): Bindings {
-  const result = new Map(parent);
-  const evaluator = new Evaluator(parent);
+  return bindArguments(parameters, args, parent, new Evaluator(parent));
+}
+
+function bindArguments(
+  parameters: ParameterDeclaration[],
+  args: Node[],
+  parent: Bindings,
+  evaluator: Evaluator,
+): Bindings {
   const values: (Value | undefined)[] = [];
   let unknownSpread = false;
   for (const arg of args) {
@@ -225,6 +265,16 @@ export function bindParameters(
       values.push(value === undefined && name ? { name } : value);
     }
   }
+  return bindValues(parameters, values, parent, unknownSpread);
+}
+
+function bindValues(
+  parameters: ParameterDeclaration[],
+  values: (Value | undefined)[],
+  parent: Bindings,
+  unknownSpread = false,
+): Bindings {
+  const result = new Map(parent);
   const runtimeParameters = parameters[0]?.getName() === 'this' ? parameters.slice(1) : parameters;
   runtimeParameters.forEach((parameter, index) => {
     let value: Value | undefined;
@@ -254,4 +304,21 @@ export function bindIterations(loop: ForOfStatement, parent: Bindings): Bindings
     bindings.push(new Map(parent).set(declaration, item));
   }
   return bindings;
+}
+
+export function bindForEach(call: CallExpression, parent: Bindings): Bindings[] | undefined {
+  const method = staticMember(call.getExpression());
+  if (method?.name !== 'forEach') return;
+  const first = call.getArguments()[0];
+  const callback = first && unwrap(first);
+  if (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback)) return;
+  const items = new Evaluator(parent).read(method.target);
+  if (!Array.isArray(items) || items.includes(undefined)) return;
+  const parameters = callback.getParameters();
+  return items.map((item, index) => bindValues(parameters, [item, index, items], parent));
+}
+
+export function evaluateDetails(node: Node | undefined, bindings: Bindings) {
+  const value = new Evaluator(bindings, new CallResolver()).read(node);
+  return value instanceof ObjectValue ? value : undefined;
 }

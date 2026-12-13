@@ -1,3 +1,4 @@
+import { resolveConfig } from '../../src/config/index.js';
 import { expect, it } from 'vitest';
 import { parseConfig } from '../../src/analyzer/index.js';
 
@@ -21,6 +22,7 @@ export default defineConfig({
     testDir: './e2e',
     testMatch: ['**/*.ui.ts', '**/*.api.ts'],
     testIgnore: '**/skip/**',
+    projects: [{ testDir: './other' }],
   });
   expect(layer.sources.testDir).toEqual({ filePath: playwright, line: 4, column: 3 });
   expect(layer.diagnostics).toEqual([]);
@@ -131,3 +133,113 @@ it('reads traversal settings only from Spec2Docs without evaluating expressions'
     parseConfig(spec2docs, 'export default {analysis:{maxDepth: getDepth()}}', 'spec2docs').values,
   ).toStrictEqual({ analysis: { maxDepth: null } });
 });
+
+it('resolves Spec2Docs exclusions, annotation names and the data set limit', () => {
+  const source = `export default {
+ excludeProjects:['setup'],excludeTags:['@manual'],
+ annotations:{description:'summary',priority:'level',testDataPrefix:'data.',customFields:{component:'area'}},
+ analysis:{maxParameterizedCases:5}
+ }`;
+  const parsed = parseConfig(spec2docs, source, 'spec2docs');
+  const result = resolveConfig([parsed]);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.config).toMatchObject({
+    excludeProjects: ['setup'],
+    excludeTags: ['@manual'],
+    annotations: {
+      description: 'summary',
+      priority: 'level',
+      testDataPrefix: 'data.',
+      customFields: { component: 'area' },
+    },
+    analysis: { maxParameterizedCases: 5 },
+  });
+});
+
+it('reads Playwright regex literals and keeps static projects alongside dynamic fields', () => {
+  const layer = parseConfig(
+    playwright,
+    String.raw`export default {
+  testMatch: [/\.spec\.ts$/i,'**/*.test.ts'],
+  grep: /@cart/,
+  projects:[
+    {name:'web', testIgnore:/\/api\//,use:{...devices['Desktop Chrome']}},
+    {name:'api', testMatch:/\/api\//,grepInvert: getGrep()}
+  ]
+ }`,
+    'playwright',
+  );
+  expect(layer.values).toEqual({
+    testMatch: [/\.spec\.ts$/i, '**/*.test.ts'],
+    grep: /@cart/,
+    projects: [
+      { name: 'web', testIgnore: /\/api\// },
+      { name: 'api', testMatch: /\/api\// },
+    ],
+  });
+  expect(layer.diagnostics).toMatchObject([
+    {
+      code: 'A006',
+      source: { line: 6 },
+      message: expect.stringContaining('projects[1].grepInvert'),
+    },
+  ]);
+});
+
+it('rejects invalid limits and names on the nested configuration field', () => {
+  const parsed = parseConfig(
+    spec2docs,
+    `export default {
+  analysis:{maxParameterizedCases:0},annotations:{priority:'',customFields:{component:false}},excludeTags:['']
+ }`,
+    'spec2docs',
+  );
+  const result = resolveConfig([parsed]);
+  expect(result.config).toBeUndefined();
+  expect(result.diagnostics.map((d) => d.message.split(':')[0])).toEqual([
+    'analysis.maxParameterizedCases',
+    'annotations.priority',
+    'annotations.customFields.component',
+    'excludeTags.0',
+  ]);
+});
+
+it('reports a dynamic project once and falls back to global settings', () => {
+  const layer = parseConfig(
+    playwright,
+    "export default { testDir: 'specs', projects: [getProject()] }",
+    'playwright',
+  );
+  expect(layer.values).toEqual({ testDir: 'specs' });
+  expect(layer.diagnostics).toMatchObject([
+    { code: 'A006', message: expect.stringContaining('projects[0]') },
+  ]);
+});
+
+it('reads validation levels only from static Spec2Docs settings', () => {
+  const text = `throw Error('must never run');
+export default defineConfig({validation: {'missing-steps': 'warn', 'unresolved-call': 'off'} as const});`;
+  const layer = parseConfig(spec2docs, text, 'spec2docs');
+  expect(layer.diagnostics).toEqual([]);
+  expect(layer.values.validation).toEqual({ 'missing-steps': 'warn', 'unresolved-call': 'off' });
+  expect(layer.sources.validation).toEqual({ filePath: spec2docs, line: 2, column: 30 });
+  expect(parseConfig(playwright, text, 'playwright').values).toEqual({});
+});
+
+it.each(['process.env.LEVEL', '{...unknown}', 'readLevel()'])(
+  'rejects a dynamic validation level %s without evaluating it',
+  (expression) => {
+    const layer = parseConfig(
+      spec2docs,
+      `export default {validation:{'missing-steps':${expression}}}`,
+      'spec2docs',
+    );
+    expect(resolveConfig([layer]).diagnostics).toMatchObject([
+      {
+        code: 'C001',
+        source: { filePath: spec2docs, line: 1, column: 17 },
+        message: expect.stringContaining('missing-steps'),
+      },
+    ]);
+  },
+);
