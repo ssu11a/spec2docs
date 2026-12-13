@@ -19,7 +19,11 @@ it('selects files using Playwright, Spec2Docs and CLI in order without executing
     join(cwd, 'playwright.config.ts'),
     "throw Error(); export default defineConfig({testDir:'pw',testMatch:'**/*.pw.ts'})",
   );
-  expect(await check(cwd)).toEqual({ files: ['pw/example.pw.ts'], diagnostics: [] });
+  expect(await check(cwd)).toMatchObject({
+    files: ['pw/example.pw.ts'],
+    diagnostics: [{ code: 'A008' }],
+    summary: { found: 0, skipped: 0 },
+  });
   writeFileSync(join(cwd, 'spec2docs.config.ts'), "throw Error(); export default {testDir:'docs'}");
   expect((await check(cwd)).files).toEqual(['docs/example.pw.ts']);
   expect((await check(cwd, { testDir: 'cli' })).files).toEqual(['cli/example.pw.ts']);
@@ -49,6 +53,10 @@ it('matches nested paths for Playwright globs while keeping CLI globs relative',
     join(cwd, 'playwright.config.ts'),
     "export default {testMatch:'*.test.ts',testIgnore:['skip.test.ts']}",
   );
-  expect(await check(cwd)).toEqual({ files: ['tests/api/user.test.ts'], diagnostics: [] });
+  expect(await check(cwd)).toMatchObject({
+    files: ['tests/api/user.test.ts'],
+    diagnostics: [{ code: 'A008' }],
+    summary: { found: 0, skipped: 0 },
+  });
   expect((await check(cwd, { testMatch: '*.test.ts' })).files).toEqual([]);
 });

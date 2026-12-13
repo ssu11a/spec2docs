@@ -127,11 +127,15 @@ it('accepts untitled describe and reports unsupported declarations at their sour
  test(dynamicTitle,()=>{});
  test('Other',externalCallback);
 });`);
-  expect(result.tests).toMatchObject([{ title: 'Inside', suite: [], events: [] }]);
-  expect(result.diagnostics).toMatchObject([
+  expect(result.tests).toMatchObject([
+    { title: 'Inside', suite: [], events: [] },
+    { title: 'Other', diagnostics: [{ code: 'A001', source: { line: 5 } }] },
+  ]);
+  expect(result.tests[0]?.diagnostics).toMatchObject([
     { severity: 'warning', code: 'A001', source: { line: 3 } },
+  ]);
+  expect(result.diagnostics).toMatchObject([
     { severity: 'warning', code: 'A001', source: { line: 4 } },
-    { severity: 'warning', code: 'A001', source: { line: 5 } },
   ]);
 });
 
@@ -244,7 +248,7 @@ it('rejects a dynamic loop that affects documentation but allows technical asser
   for(const entry of incoming)expect(entry).toBeTruthy();
   for(const entry of incoming)expect(entry,'Item exists').toBeTruthy();
  }));`);
-  expect(result.diagnostics).toMatchObject([
+  expect(result.tests[0]?.diagnostics).toMatchObject([
     { code: 'A004', severity: 'error', source: { line: 4 } },
   ]);
 });
@@ -263,5 +267,19 @@ it('stops at unconditional exits while preserving calls in return expressions', 
  test('Return',()=>test.step('Read',()=>{f();expect(1,'Next').toBe(1)}));`);
   expect(result.tests[0]?.events).toMatchObject([
     { events: [{ message: 'First' }, { message: 'Returned' }, { message: 'Next' }] },
+  ]);
+});
+it('preserves the caller when a helper step cannot be analyzed', () => {
+  const result = analyze(`function helper(){test.step(dynamic,()=>{})}
+ test('X',()=>helper());`);
+  expect(result.tests[0]?.diagnostics).toMatchObject([
+    { code: 'A001', source: { line: 2 }, callStack: [{ line: 3 }] },
+  ]);
+});
+it('marks results guarded by an early return without affecting the calling block', () => {
+  const result = analyze(`function helper(){if (flag) return;expect(1,'Optional').toBe(1)}
+ test('X',()=>test.step('Read',()=>{helper();expect(1,'Always').toBe(1)}));`);
+  expect(result.tests[0]?.events).toMatchObject([
+    { events: [{ conditional: true }, { conditional: false }] },
   ]);
 });

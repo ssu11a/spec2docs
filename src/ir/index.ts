@@ -14,7 +14,7 @@ export type EventIR = Origin & { conditional: boolean } & (
   );
 export type TestIR = Origin &
   Metadata & {
-    diagnostics?:Diagnostic[];
+    diagnostics?: Diagnostic[];
     preconditions?: EventIR[];
     postconditions?: EventIR[];
     modifiers?: string[];

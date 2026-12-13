@@ -90,6 +90,7 @@ export class Fixtures {
   constructor(
     test: Node,
     private readonly warn: (node: Node, message: string) => void,
+    private readonly valid: (node: Node) => boolean = () => true,
   ) {
     this.collect(test, new Set());
   }
@@ -148,6 +149,7 @@ export class Fixtures {
   private prepare(def: Definition | undefined, before: Node[]): boolean {
     if (!def) return true;
     const { fn, scope } = def;
+    if (!this.valid(fn)) return false;
     if (
       !Node.isArrowFunction(fn) &&
       !Node.isFunctionExpression(fn) &&

@@ -96,9 +96,7 @@ test('First',()=>{expect(1,'Outside').toBe(1);expect(1).toBe(1)});`,
   expect(stderr.join(' ')).toContain('error D001');
   expect(stderr.join(' ')).toContain('error D002');
   const doc = JSON.parse(readFileSync(join(cwd, 'docs/test-cases/cases.json'), 'utf8'));
-  expect(doc.cases).toMatchObject([
-    { title: 'Удаление товара', suite: ['Cart'] },
-  ]);
+  expect(doc.cases).toMatchObject([{ title: 'Удаление товара', suite: ['Cart'] }]);
 });
 
 it('preserves the previous export when any input has invalid syntax', async () => {

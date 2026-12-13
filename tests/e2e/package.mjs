@@ -73,7 +73,7 @@ try {
   for (const ext of ['mts', 'cts'])
     write(
       'consumer.' + ext,
-      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests'});",
+      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests',validation:{'missing-steps':'error','unresolved-call':'warn'}});",
     );
   mkdirSync(join(cwd, 'tests/api'), { recursive: true });
   const marker = "import {writeFileSync} from 'node:fs'; writeFileSync('executed','yes');";
@@ -131,7 +131,7 @@ try {
     'tests/api/user.test.ts',
     'tests/cart.spec.ts',
   ]);
-  assert.match(output, /completeness is not checked/);
+  assert.match(output, /Found 2 \| Valid 2 \| Skipped 0 \| Warnings 0/);
   assert.deepEqual(readdirSync(cwd), before);
   npm(['run', '--silent', 'generate']);
   assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
@@ -159,11 +159,36 @@ try {
     cases[1].steps[0].expectedResults.map((r) => r.description),
     ['One item'],
   );
+  const run = (...args) =>
+    spawnSync(process.execPath, ['node_modules/spec2docs/dist/cli.js', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+  write(
+    'tests/mixed.spec.ts',
+    marker +
+      `
+    import {test, expect} from '@playwright/test';
+    test('Incomplete',()=>test.step('Read',async()=>{}));
+    test('Complete',()=>test.step('Read',async()=>{expect(1,'Visible').toBe(1)}));`,
+  );
+  const checked = run('check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stderr, /Skipped \[Incomplete\] .*tests\/mixed\.spec\.ts:3:.*error D002/);
+  assert.match(checked.stdout, /Found 4 \| Valid 3 \| Skipped 1 \| Warnings 0/);
+  assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8')).cases, cases);
+  const generated = run('generate', '--output', 'cases.json');
+  assert.equal(generated.status, 1);
+  assert.equal(generated.stderr, checked.stderr);
+  assert.match(generated.stdout, /Found 4 \| Generated 3 \| Skipped 1 \| Warnings 0/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(cwd, 'cases.json'), 'utf8')).cases.map((item) => item.title),
+    ['Products', 'Cart', 'Complete'],
+  );
+  assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
   write('spec2docs.config.ts', 'export default {testDir:42}');
-  const invalid = spawnSync(process.execPath, ['node_modules/spec2docs/dist/cli.js', 'check'], {
-    cwd,
-    encoding: 'utf8',
-  });
+  const invalid = run('check');
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /testDir/);
 } finally {

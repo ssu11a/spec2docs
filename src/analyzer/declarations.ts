@@ -4,6 +4,8 @@ import { readMetadata } from './metadata.js';
 import {
   Node,
   SyntaxKind,
+  VariableDeclarationKind,
+  type FunctionDeclaration,
   type ArrowFunction,
   type FunctionExpression,
   type SourceFile,
@@ -22,7 +24,31 @@ export type DeclarationFilter = {
   exclude: (metadata: Metadata) => boolean;
   select: (candidate: Metadata & { suite: string[]; title: string }) => Selection | undefined;
 };
-export type Declaration = Invocation & {
+type TestCallback = Callback | FunctionDeclaration;
+function testCallback(node: Node | undefined): TestCallback | undefined {
+  if (Node.isArrowFunction(node) || Node.isFunctionExpression(node)) return node;
+  if (!Node.isIdentifier(node)) return;
+  const symbol = node.getSymbol();
+  const declaration = (symbol?.getAliasedSymbol() ?? symbol)?.getValueDeclaration();
+  if (
+    !declaration ||
+    declaration.getSourceFile().isInNodeModules() ||
+    declaration.getSourceFile().isDeclarationFile()
+  )
+    return;
+  if (Node.isFunctionDeclaration(declaration)) return declaration.getImplementation();
+  if (
+    Node.isVariableDeclaration(declaration) &&
+    declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const
+  ) {
+    const value = declaration.getInitializer();
+    const fn = value && unwrap(value);
+    if (Node.isArrowFunction(fn) || Node.isFunctionExpression(fn)) return fn;
+  }
+}
+export type Declaration = {
+  callback: TestCallback | undefined;
+  bindings: Bindings;
   selection?: Selection;
   node: Node;
   test: Node;
@@ -155,16 +181,31 @@ export function collectDeclarations(
       const details = readMetadata(args.length === 3 ? args[1] : undefined, bindings, options);
       const metadata = inherit(scope.metadata, details);
       if ((name === 'test' || name === 'describe') && filter?.exclude(metadata)) return;
-      const callback = args.at(-1);
+      const last = args.at(-1);
       if (modifier && args.length < 2) return;
-      if (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback)) {
-        if (!modifier) warn(node, `Skipping ${name}: expected an inline callback.`);
-        return;
+      const inline = Node.isArrowFunction(last) || Node.isFunctionExpression(last);
+      if (name !== 'test') {
+        if (!inline) {
+          warn(node, `Skipping ${name}: expected an inline callback.`);
+          return;
+        }
+        if (name !== 'describe') {
+          scope[name as HookName].push({ callback: last, bindings });
+          return;
+        }
       }
-      if (name !== 'describe' && name !== 'test') {
-        scope[name as HookName].push({ callback, bindings });
+      // Conditional modifiers take a predicate and a reason, not a test body.
+      if (
+        modifier &&
+        modifier !== 'only' &&
+        !inline &&
+        args.length === 2 &&
+        !Node.isStringLiteral(args[0]) &&
+        !Node.isTemplateExpression(args[0]) &&
+        !Node.isNoSubstitutionTemplateLiteral(args[0])
+      )
         return;
-      }
+      const callback = testCallback(last);
       const first = args[0];
       const title = first && evaluateText(first, bindings);
       if (title === undefined && !(name === 'describe' && args.length === 1)) {
@@ -173,10 +214,11 @@ export function collectDeclarations(
       }
       const own = modifier ? [modifier] : [];
       if (name === 'describe') {
+        if (!callback) return;
         scan(
-          callback.getBody(),
+          callback.getBody()!,
           title === undefined ? suite : [...suite, title],
-          [...scopes, hooks([...own, ...directModifiers(callback.getBody())], metadata)],
+          [...scopes, hooks([...own, ...directModifiers(callback.getBody()!)], metadata)],
           bindings,
         );
       } else if (title !== undefined) {
@@ -203,7 +245,7 @@ export function collectDeclarations(
           suite,
           scopes,
           metadata,
-          modifiers: [...own, ...directModifiers(callback.getBody())],
+          modifiers: [...own, ...(callback ? directModifiers(callback.getBody()!) : [])],
         });
       }
       return;

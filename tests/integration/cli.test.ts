@@ -40,18 +40,24 @@ it('names the invalid field and source, exits with an error and omits the count'
 
 it('shows the test declaration, helper violation and call chain without writing during check', async () => {
   const { cwd, cli, stdout, stderr } = setup();
-  mkdirSync(join(cwd, 'tests/shop'),{recursive:true});
-  writeFileSync(join(cwd,'table.ts'),`import {expect} from '@playwright/test';
-export function verify(){expect(1,'Visible').toBe(1)}`);
-  writeFileSync(join(cwd,'tests/shop/file.spec.ts'),`import {test} from '@playwright/test';
+  mkdirSync(join(cwd, 'tests/shop'), { recursive: true });
+  writeFileSync(
+    join(cwd, 'table.ts'),
+    `import {expect} from '@playwright/test';
+export function verify(){expect(1,'Visible').toBe(1)}`,
+  );
+  writeFileSync(
+    join(cwd, 'tests/shop/file.spec.ts'),
+    `import {test} from '@playwright/test';
 import {verify} from '../../table';
 test.describe('Cart',()=>{
   test('Check',()=>test.step('Read',()=>{if(flag)verify()}));
-});`);
+});`,
+  );
   expect(await cli('check')).toBe(1);
   expect(stdout).toContain('Found 1 | Valid 0 | Skipped 1 | Warnings 0');
   expect(stderr.join(' ')).toContain('Skipped [shop > Cart > Check] (tests/shop/file.spec.ts:4:3)');
   expect(stderr.join('\n')).toMatch(/table\.ts:2:\d+ error D005/);
   expect(stderr.join('\n')).toMatch(/called from tests\/shop\/file\.spec\.ts:4:\d+/);
-  expect(existsSync(join(cwd,'docs'))).toBe(false);
+  expect(existsSync(join(cwd, 'docs'))).toBe(false);
 });

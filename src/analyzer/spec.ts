@@ -11,6 +11,20 @@ import type { Analysis, EventIR, TestIR } from '../ir/index.js';
 
 type Scope = { events: EventIR[] };
 
+function hasEarlyExit(node: Node): boolean {
+  if (Node.isBlock(node)) return node.getStatements().some(hasEarlyExit);
+  if (Node.isIfStatement(node)) {
+    const otherwise = node.getElseStatement();
+    return hasEarlyExit(node.getThenStatement()) || (!!otherwise && hasEarlyExit(otherwise));
+  }
+  return (
+    Node.isReturnStatement(node) ||
+    Node.isThrowStatement(node) ||
+    Node.isContinueStatement(node) ||
+    Node.isBreakStatement(node)
+  );
+}
+
 function isConditionalChild(parent: Node, child: Node): boolean {
   if (Node.isIfStatement(parent)) return child !== parent.getExpression();
   if (Node.isConditionalExpression(parent)) return child !== parent.getCondition();
@@ -64,7 +78,7 @@ export function analyzeSource(
     return !error;
   }
   if (!valid(file)) return result;
-  let diagnostics=result.diagnostics;
+  let diagnostics = result.diagnostics;
   const active = new Set<Node>();
   type Frame = { bindings: Bindings; callStack: LocationRef[] };
   function followCall(
@@ -142,6 +156,7 @@ export function analyzeSource(
       for (const statement of node.getStatements()) {
         const signal = visit(statement, scope, frame, conditional);
         if (signal) return signal;
+        if (Node.isIfStatement(statement) && hasEarlyExit(statement)) conditional = true;
       }
       return;
     }
@@ -207,7 +222,7 @@ export function analyzeSource(
           title === undefined ||
           (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback))
         ) {
-          warn(node, 'Skipping step: expected a static title and inline callback.');
+          warn(node, 'Skipping step: expected a static title and inline callback.', callStack);
           return;
         }
         const events: EventIR[] = [];
@@ -246,8 +261,14 @@ export function analyzeSource(
       visit(child, scope, frame, conditional || isConditionalChild(node, child));
     });
   }
-  function warn(node: Node, message: string) {
-    diagnostics.push({ severity: 'warning', code: 'A001', source: sourceOf(node), message });
+  function warn(node: Node, message: string, callStack: LocationRef[] = []) {
+    diagnostics.push({
+      severity: 'warning',
+      code: 'A001',
+      source: sourceOf(node),
+      callStack,
+      message,
+    });
   }
   for (const entry of collectDeclarations(file, maxParameterizedCases, annotations, filter)) {
     if ('message' in entry) {
@@ -271,19 +292,24 @@ export function analyzeSource(
       callStack: [],
     };
 
-    diagnostics=[];
-    const phases = lifecycle(entry, warn, (node, events, bindings) => {
-      if (valid(node.getSourceFile())) visit(node, { events }, { bindings, callStack: [] });
-    });
+    diagnostics = [];
+    const phases = lifecycle(
+      entry,
+      (node) => !!valid(node.getSourceFile()),
+      warn,
+      (node, events, bindings) => {
+        if (valid(node.getSourceFile())) visit(node, { events }, { bindings, callStack: [] });
+      },
+    );
     const modifiers = [...new Set([...scopes.flatMap((s) => s.modifiers), ...entry.modifiers])];
     result.tests.push({
       ...candidate,
-      ...(diagnostics.length && {diagnostics}),
+      ...(diagnostics.length && { diagnostics }),
       ...entry.selection,
       ...phases,
       ...(modifiers.length && { modifiers }),
     });
-    diagnostics=result.diagnostics;
+    diagnostics = result.diagnostics;
   }
   return result;
 }

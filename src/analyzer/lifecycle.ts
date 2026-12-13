@@ -6,10 +6,11 @@ import { Fixtures } from './fixtures.js';
 
 export function lifecycle(
   entry: Declaration,
+  valid: (node: Node) => boolean,
   warn: (node: Node, message: string) => void,
   visit: (node: Node, events: EventIR[], bindings: Bindings) => void,
 ) {
-  const fixtures = new Fixtures(entry.test, warn);
+  const fixtures = new Fixtures(entry.test, warn, valid);
   const preconditions: EventIR[] = [],
     events: EventIR[] = [],
     postconditions: EventIR[] = [];
@@ -29,8 +30,10 @@ export function lifecycle(
   }
   hooks('beforeAll', preconditions);
   hooks('beforeEach', preconditions);
-  fixture(fixtures.request(callback, 'each'), preconditions);
-  visit(callback.getBody(), events, bindings);
+  if (callback) {
+    fixture(fixtures.request(callback, 'each'), preconditions);
+    visit(callback.getBody()!, events, bindings);
+  } else warn(entry.node, 'Cannot resolve test callback.');
   hooks('afterEach', postconditions);
   fixture(fixtures.cleanup('test'), postconditions);
   hooks('afterAll', postconditions);
