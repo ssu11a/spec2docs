@@ -46,6 +46,7 @@ it('uses the selected tsconfig to follow re-exports, extended fixtures and merge
  scenario('Cart',async()=>{await scenario.step('Open',()=>verify(1,'One item').toBe(1))});`,
   );
   expect(await run('config/custom.json')).toEqual({
+    outputs: [{ path: 'cases.json', count: 1 }],
     count: 1,
     diagnostics: [],
     summary: { found: 1, skipped: 0 },
@@ -86,7 +87,12 @@ it('links the calling step to a component assertion through this and isolates re
    });
  });`,
   );
-  expect(await run()).toEqual({ count: 1, diagnostics: [], summary: { found: 1, skipped: 0 } });
+  expect(await run()).toEqual({
+    outputs: [{ path: 'cases.json', count: 1 }],
+    count: 1,
+    diagnostics: [],
+    summary: { found: 1, skipped: 0 },
+  });
   const results = read().cases[0]?.steps[0]?.expectedResults;
   expect(results).toEqual(
     ['Blue Top', 'Red Top'].map((name, order) => ({
@@ -209,7 +215,12 @@ it('merges project matches per row and filters inherited tags before analyzing c
  test.describe('Hidden',{tag:'@private'},()=>test('Lost',()=>unresolved()));
  });`,
   );
-  expect(await run()).toEqual({ count: 3, diagnostics: [], summary: { found: 3, skipped: 0 } });
+  expect(await run()).toEqual({
+    outputs: [{ path: 'cases.json', count: 3 }],
+    count: 3,
+    diagnostics: [],
+    summary: { found: 3, skipped: 0 },
+  });
   expect(read().cases).toMatchObject([
     {
       title: 'Same',
@@ -241,7 +252,12 @@ it('discards excluded suites before dynamic loops and counts only selected rows'
  test.describe('Hidden',{tag:'@private'},()=>{for(const r of rows()) test('Hidden',()=>{})});
  for(const title of ['Visible','Hidden']) test(title,()=>test.step('Read',()=>expect(1,'OK').toBe(1)));`,
   );
-  expect(await run()).toEqual({ count: 1, diagnostics: [], summary: { found: 1, skipped: 0 } });
+  expect(await run()).toEqual({
+    outputs: [{ path: 'cases.json', count: 1 }],
+    count: 1,
+    diagnostics: [],
+    summary: { found: 1, skipped: 0 },
+  });
 });
 
 it('isolates analysis errors per row even for identical titles and locations', async () => {
@@ -292,6 +308,7 @@ it('uses the same rule levels for check and generate without writing diagnostics
   ]);
   expect(existsSync(join(cwd, 'cases.json'))).toBe(false);
   expect(await run()).toEqual({
+    outputs: [{ path: 'cases.json', count: 1 }],
     count: 1,
     summary: { found: 2, skipped: 1 },
     diagnostics: result.diagnostics,

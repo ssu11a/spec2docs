@@ -67,3 +67,23 @@ it('orders results and substeps together and retains the origin of each nested r
     },
   ]);
 });
+
+it('includes the full source file name between independent directory and describe levels', () => {
+  const input = [{ ...test, testDir: 'tests/shop' }];
+  expect(buildDocumentation(input, 'tests', { includeFileName: true }).cases[0]?.suite).toEqual([
+    'api',
+    'cart.spec.ts',
+    'Cart',
+    'Items',
+  ]);
+  expect(buildDocumentation(input, 'tests', { includeDirectories: false }).cases[0]?.suite).toEqual(
+    ['Cart', 'Items'],
+  );
+  expect(buildDocumentation(input, 'tests', { includeDescribe: false }).cases[0]?.suite).toEqual([
+    'api',
+  ]);
+  expect(
+    buildDocumentation(input, 'tests', { includeDirectories: false, includeDescribe: false })
+      .cases[0]?.suite,
+  ).toEqual([]);
+});

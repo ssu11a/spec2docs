@@ -1,0 +1,6 @@
+Suite,Title,Description,Priority,Tags,Preconditions,Test Data,Steps,Expected Results,Postconditions,Source
+shop/Cart,Удаление товара,,,,,,"1. Открыть корзину
+2. Удалить товар
+2.1. Подтвердить","2. В корзине один товар
+2.1. Ошибки нет
+2. Корзина пуста",,tests/shop/cart.spec.ts:6:3

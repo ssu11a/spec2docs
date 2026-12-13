@@ -243,3 +243,47 @@ it.each(['process.env.LEVEL', '{...unknown}', 'readLevel()'])(
     ]);
   },
 );
+
+it('statically reads export jobs, custom column order and hierarchy from Spec2Docs only', () => {
+  const text = `throw Error('must never execute');
+ export default defineConfig({
+   hierarchy:{includeDirectories:false,includeFileName:true},
+   exporters:[{format:'markdown',grouping:'file'}, {format:'csv',delimiter:';',columns:{title:'Case', 'customFields.area':'Area'}} as const] as const
+ });`;
+  const layer = parseConfig(spec2docs, text, 'spec2docs');
+  expect(layer.diagnostics).toEqual([]);
+  expect(layer.values).toEqual({
+    hierarchy: { includeDirectories: false, includeFileName: true },
+    exporters: [
+      { format: 'markdown', grouping: 'file' },
+      { format: 'csv', delimiter: ';', columns: { title: 'Case', 'customFields.area': 'Area' } },
+    ],
+  });
+  expect(parseConfig(playwright, text, 'playwright').values).toEqual({});
+});
+
+it('rejects unknown columns even when valid columns are present', () => {
+  const layer = parseConfig(
+    spec2docs,
+    `export default {exporters:[{format:'csv',columns:{title:'Case', '__proto__':'Invalid'}}]}`,
+    'spec2docs',
+  );
+  expect(resolveConfig([layer]).diagnostics).toMatchObject([
+    { code: 'C001', message: expect.stringContaining('__proto__') },
+  ]);
+});
+
+it.each([
+  'jobs()',
+  '[createExporter()]',
+  "[{format:'csv',columns:readColumns()}]",
+  "[{format:'json',output:process.env.FILE}]",
+])('rejects unsupported dynamic exporters %s without partial output', (expression) => {
+  const layer = parseConfig(spec2docs, `export default {exporters:${expression}}`, 'spec2docs');
+  const result = resolveConfig([layer]);
+  expect(result.config).toBeUndefined();
+  expect(result.diagnostics[0]).toMatchObject({
+    code: 'C001',
+    source: { filePath: spec2docs, line: 1, column: 17 },
+  });
+});

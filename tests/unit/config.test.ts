@@ -90,3 +90,49 @@ it.each([
     { code: 'C001', severity: 'error', source, message: expect.stringContaining(name) },
   ]);
 });
+
+it('accepts typed export jobs and independent hierarchy options in order', () => {
+  const values = defineConfig({
+    hierarchy: { includeDirectories: false, includeFileName: true, includeDescribe: false },
+    exporters: [
+      { format: 'markdown', grouping: 'file' },
+      { format: 'json', grouping: 'case', output: 'json' },
+      {
+        format: 'csv',
+        delimiter: ';',
+        columns: { title: 'Case', 'customFields.area': 'Area' },
+        rowMode: 'case',
+      },
+      { format: 'xlsx', grouping: 'project', rowMode: 'step' },
+    ],
+  });
+  const result = resolveConfig([{ values, sources: {}, diagnostics: [] }]);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.config).toMatchObject(values);
+});
+
+it.each([
+  { exporters: [] },
+  { exporters: [{ format: 'html' }] },
+  { exporters: [{ format: 'markdown', rowMode: 'case' }] },
+  { exporters: [{ format: 'json', columns: { title: 'Case' } }] },
+  { exporters: [{ format: 'xlsx', delimiter: ';' }] },
+  { exporters: [{ format: 'csv', delimiter: '' }] },
+  { exporters: [{ format: 'csv', delimiter: '\n' }] },
+  { exporters: [{ format: 'csv', delimiter: '"' }] },
+  { exporters: [{ format: 'xlsx', columns: {} }] },
+  { exporters: [{ format: 'xlsx', columns: { unexpected: 'No' } }] },
+  { exporters: [{ format: 'csv', columns: { 'customFields.': 'Invalid' } }] },
+  { exporters: [{ format: 'csv', columns: { title: ' ' } }] },
+  { exporters: [{ format: 'csv', output: '  ' }] },
+  { exporters: [{ format: 'xlsx', preset: 'not-supported' }] },
+  { hierarchy: { includeFileName: 'yes' } },
+  { hierarchy: { directories: true } },
+])('rejects invalid format options or hierarchy %j at their source', (values) => {
+  const source = { filePath: 'spec2docs.config.ts', line: 4, column: 5 };
+  const result = resolveConfig([
+    { values, sources: { exporters: source, hierarchy: source }, diagnostics: [] },
+  ]);
+  expect(result.config).toBeUndefined();
+  expect(result.diagnostics[0]).toMatchObject({ code: 'C001', severity: 'error', source });
+});

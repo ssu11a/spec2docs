@@ -34,7 +34,24 @@ export const ruleNames = {
   D007: 'missing-test-data',
 } as const;
 type RuleName = (typeof ruleNames)[keyof typeof ruleNames];
+export type Format = 'markdown' | 'json' | 'csv' | 'xlsx';
+export type Grouping = 'project' | 'file' | 'case';
+export type ExportOptions = {
+  format: Format;
+  grouping?: Grouping;
+  output?: string;
+  rowMode?: 'case' | 'step';
+  delimiter?: string;
+  columns?: Record<string, string>;
+};
+export type Hierarchy = {
+  includeDirectories?: boolean;
+  includeDescribe?: boolean;
+  includeFileName?: boolean;
+};
 type Settings = {
+  hierarchy?: Hierarchy;
+  exporters?: ExportOptions[];
   validation?: Partial<Record<RuleName, 'error' | 'warn' | 'off'>>;
   analysis?: AnalysisOptions;
   annotations?: AnnotationOptions;

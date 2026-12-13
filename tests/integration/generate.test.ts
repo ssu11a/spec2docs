@@ -3,6 +3,8 @@ import {
   cpSync,
   existsSync,
   linkSync,
+  symlinkSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -89,7 +91,7 @@ it('reports all reasons for a skip and exports valid siblings under a discovery 
     `import {test, expect} from '@playwright/test';
 test('First',()=>{expect(1,'Outside').toBe(1);expect(1).toBe(1)});`,
   );
-  expect(await cli('--test-dir', 'tests/shop')).toBe(1);
+  expect(await cli('--test-dir', 'tests/shop', '--format', 'json')).toBe(1);
   expect(stdout).toContain('Found 2 | Generated 1 | Skipped 1 | Warnings 0');
   expect(stderr.join(' ')).toContain('Skipped [First] (tests/shop/a.spec.ts:2:1)');
   expect(stderr.join(' ')).toMatch(/a.spec.ts:2:.*error D003/i);
@@ -125,4 +127,102 @@ it('warns when a discovered file has no recognized Playwright declarations', asy
   );
   expect(await cli('--test-match', 'missing.spec.ts')).toBe(0);
   expect(stderr.join(' ')).toMatch(/tests\/missing.spec.ts:1:1 warning A008.*Playwright/);
+});
+
+it('writes Markdown next to the relative spec path by default', async () => {
+  const { cwd, cli } = setup();
+  expect(await cli()).toBe(0);
+  expect(readFileSync(join(cwd, 'docs/test-cases/shop/cart.spec.md'), 'utf8')).toBe(
+    readFileSync('tests/fixtures/cart/expected.md', 'utf8'),
+  );
+  expect(existsSync(join(cwd, 'docs/test-cases/cases.json'))).toBe(false);
+});
+it('writes all four formats from one selection, counting cases once', async () => {
+  const { cwd, cli, stdout, stderr } = setup();
+  expect(
+    await cli(
+      '--format',
+      'markdown',
+      '--format',
+      'json',
+      '--format',
+      'csv',
+      '--format',
+      'xlsx',
+      '--output',
+      'bundle',
+    ),
+  ).toBe(0);
+  expect(stderr).toEqual([]);
+  expect(stdout.at(-1)).toBe('Found 1 | Generated 1 | Skipped 0 | Warnings 0');
+  for (const [name, ext] of [
+    ['shop/cart.spec.md', 'md'],
+    ['cases.csv', 'csv'],
+  ] as const)
+    expect(readFileSync(join(cwd, 'bundle', name), 'utf8')).toBe(
+      readFileSync('tests/fixtures/cart/expected.' + ext, 'utf8'),
+    );
+  expect(JSON.parse(readFileSync(join(cwd, 'bundle/cases.json'), 'utf8'))).toEqual(
+    JSON.parse(readFileSync('tests/fixtures/cart/expected.json', 'utf8')),
+  );
+  expect(readFileSync(join(cwd, 'bundle/cases.xlsx')).subarray(0, 2).toString()).toBe('PK');
+});
+it('stages all formats before replacing any previous file', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(join(cwd, 'cases.json'), 'previous');
+  writeFileSync(join(cwd, 'blocked'), 'file');
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    "export default {exporters:[{format:'json',output:'cases.json'},{format:'csv',output:'blocked/cases.csv'}]}",
+  );
+  expect(await cli()).toBe(1);
+  expect(stderr.join(' ')).toContain('F003');
+  expect(readFileSync(join(cwd, 'cases.json'), 'utf8')).toBe('previous');
+});
+
+it('does not follow a symlink under a grouped output directory', async () => {
+  const { cwd, cli, stderr } = setup();
+  mkdirSync(join(cwd, 'out'));
+  mkdirSync(join(cwd, 'external'));
+  symlinkSync(join(cwd, 'external'), join(cwd, 'out/shop'), 'junction');
+  expect(await cli('--output', 'out')).toBe(1);
+  expect(stderr.join(' ')).toContain('F003');
+  expect(existsSync(join(cwd, 'external/cart.spec.md'))).toBe(false);
+});
+it('rejects duplicate paths through aliased directories before creating outputs', async () => {
+  const { cwd, cli, stderr } = setup();
+  mkdirSync(join(cwd, 'out'));
+  symlinkSync(join(cwd, 'out'), join(cwd, 'link'), 'junction');
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    "export default {exporters:[{format:'csv',output:'link/sub/data.csv'},{format:'csv',output:'out/sub/data.csv',rowMode:'step'}]}",
+  );
+  expect(await cli()).toBe(1);
+  expect(stderr.join(' ')).toMatch(/C001.*conflict/i);
+  expect(existsSync(join(cwd, 'out/sub'))).toBe(false);
+});
+it('accepts a dotted directory for a bundle and lets an explicit JSON file override configured CSV', async () => {
+  const { cwd, cli } = setup();
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    "export default {exporters:[{format:'csv',output:'before.csv'}]}",
+  );
+  expect(await cli('--format', 'csv', '--format', 'json', '--output', 'release.0.6')).toBe(0);
+  expect(existsSync(join(cwd, 'release.0.6/cases.csv'))).toBe(true);
+  expect(await cli('--output', 'report.json')).toBe(0);
+  expect(existsSync(join(cwd, 'report.json'))).toBe(true);
+  expect(existsSync(join(cwd, 'before.csv'))).toBe(false);
+});
+it('retains the full path of skipped cases when export hierarchy is disabled', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    'export default {hierarchy:{includeDirectories:false,includeDescribe:false}}',
+  );
+  writeFileSync(
+    join(cwd, 'tests/shop/broken.spec.ts'),
+    "import {test} from '@playwright/test'; test.describe('Cart',()=>test('Lost',()=>{}));",
+  );
+  expect(await cli()).toBe(1);
+  expect(stderr.join(' ')).toContain('[shop > Cart > Lost]');
 });

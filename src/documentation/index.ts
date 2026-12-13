@@ -1,3 +1,4 @@
+import type { Hierarchy } from '../types.js';
 import { posix } from 'node:path';
 import type { EventIR, Origin, TestIR, Metadata } from '../ir/index.js';
 
@@ -48,7 +49,23 @@ function steps(events: EventIR[] = []) {
   return events.filter((event) => event.kind === 'step').map(buildStep);
 }
 
-export function buildDocumentation(tests: TestIR[], testDir: string): Documentation {
+export function suitePath(
+  test: Pick<TestIR, 'source' | 'suite' | 'testDir'>,
+  testDir: string,
+  { includeDirectories = true, includeFileName = false, includeDescribe = true }: Hierarchy = {},
+) {
+  const directory = posix.relative(test.testDir ?? testDir, posix.dirname(test.source.filePath));
+  return [
+    ...(includeDirectories ? directory.split('/').filter(Boolean) : []),
+    ...(includeFileName ? [posix.basename(test.source.filePath)] : []),
+    ...(includeDescribe ? test.suite : []),
+  ];
+}
+export function buildDocumentation(
+  tests: TestIR[],
+  testDir: string,
+  hierarchy?: Hierarchy,
+): Documentation {
   return {
     cases: tests.map(
       ({
@@ -69,12 +86,11 @@ export function buildDocumentation(tests: TestIR[], testDir: string): Documentat
         projects,
         testDir: root,
       }) => {
-        const directory = posix.relative(root ?? testDir, posix.dirname(source.filePath));
         return {
           source,
           callStack,
           title,
-          suite: [...directory.split('/').filter(Boolean), ...suite],
+          suite: suitePath({ source, suite }, root ?? testDir, hierarchy),
           tags: tags ?? [],
           projects: projects ?? [],
           modifiers: modifiers ?? [],

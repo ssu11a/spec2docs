@@ -8,6 +8,8 @@ const fields = {
   spec2docs: new Set([
     ...shared,
     'validation',
+    'exporters',
+    'hierarchy',
     'analysis',
     'annotations',
     'excludeTags',
@@ -152,7 +154,17 @@ export function parseConfig(
     return values;
   }
   function readValue(name: string, input: Node): unknown {
-    if (name === 'validation' || name === 'annotations' || name === 'analysis')
+    if (name === 'exporters') {
+      const array = unwrap(input);
+      if (!Node.isArrayLiteralExpression(array)) return;
+      return array.getElements().map((entry) => objectOptions(entry) ?? null);
+    }
+    if (
+      name === 'hierarchy' ||
+      name === 'validation' ||
+      name === 'annotations' ||
+      name === 'analysis'
+    )
       return objectOptions(input) ?? null;
     if (name !== 'projects') return literal(input);
     const array = unwrap(input);

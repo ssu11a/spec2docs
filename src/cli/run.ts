@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { check, generate } from '../core/index.js';
-import type { CheckResult, Config, Diagnostic, LocationRef } from '../types.js';
+import type { CheckResult, Config, Format, Grouping, Diagnostic, LocationRef } from '../types.js';
 
 function discoveryOptions(command: Command) {
   return command
@@ -54,7 +54,7 @@ export async function run(
   }
   const program = new Command()
     .name('spec2docs')
-    .description('Discover Playwright tests and generate JSON test cases');
+    .description('Discover Playwright tests and generate test documentation');
   discoveryOptions(program.command('check'))
     .description('Validate test cases without writing documentation.')
     .action(async (options: Config) => {
@@ -65,27 +65,29 @@ export async function run(
       totals(result.summary, result.diagnostics, 'Valid');
     });
   discoveryOptions(program.command('generate'))
-    .description('Validate test cases and write valid cases as JSON.')
-    .option('--format <format>', 'Output format', 'json')
-    .option('--output <path>', 'JSON file', 'docs/test-cases/cases.json')
-    .action(async ({ format, output, ...options }: Config & { format: string; output: string }) => {
-      if (format !== 'json' || !output.toLowerCase().endsWith('.json')) {
-        report([
-          {
-            severity: 'error',
-            code: 'C001',
-            message:
-              format !== 'json' ? 'Expected --format json.' : 'Expected a .json file for --output.',
-          },
-        ]);
-        return;
-      }
-      const result = await generate(cwd, options, output);
-      report(result.diagnostics);
-      if (!result.summary) return;
-      out(`Generated ${result.count} case(s) in ${output}.`);
-      totals(result.summary, result.diagnostics, 'Generated');
-    });
+    .description('Validate test cases and export valid cases.')
+    .option(
+      '--format <format>',
+      'Repeat for markdown, json, csv or xlsx',
+      (value: string, previous: string[] = []) => [...previous, value],
+    )
+    .option('--grouping <grouping>', 'Group by project, file or case')
+    .option('--output <path>', 'Output path')
+    .action(
+      async ({
+        format,
+        output,
+        grouping,
+        ...options
+      }: Config & { format?: Format[]; output?: string; grouping?: Grouping }) => {
+        if (format) options.exporters = format.map((format) => ({ format }));
+        const result = await generate(cwd, options, output, grouping);
+        report(result.diagnostics);
+        if (!result.summary) return;
+        for (const { path, count } of result.outputs) out(`Generated ${count} case(s) in ${path}.`);
+        totals(result.summary, result.diagnostics, 'Generated');
+      },
+    );
   await program.parseAsync(args, { from: 'user' });
   return status;
 }

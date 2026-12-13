@@ -24,9 +24,70 @@ const level = z.enum(['error', 'warn', 'off']);
 const validation = z
   .strictObject(Object.fromEntries(Object.values(ruleNames).map((name) => [name, level])))
   .partial();
+const columnKeys = new Set([
+  'suite',
+  'title',
+  'description',
+  'priority',
+  'tags',
+  'preconditions',
+  'testData',
+  'steps',
+  'expectedResults',
+  'postconditions',
+  'source',
+  'projects',
+  'modifiers',
+  'annotations',
+]);
+const outputOptions = {
+  grouping: z.enum(['project', 'file', 'case']).optional(),
+  output: pathOrGlob.optional(),
+};
+const tableOptions = {
+  ...outputOptions,
+  rowMode: z.enum(['case', 'step']).optional(),
+  columns: z
+    .unknown()
+    .superRefine((value, ctx) => {
+      // Check raw keys before Zod strips __proto__ from records.
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      const keys = Object.keys(value);
+      if (!keys.length) ctx.addIssue({ code: 'custom', message: 'Expected at least one column' });
+      for (const key of keys) {
+        if (!columnKeys.has(key) && !/^customFields\..*\S/.test(key))
+          ctx.addIssue({ code: 'custom', path: [key], message: 'Unknown export column' });
+      }
+    })
+    .pipe(z.record(z.string(), pathOrGlob))
+    .optional(),
+};
+const exporter = z.discriminatedUnion('format', [
+  z.strictObject({ format: z.enum(['markdown', 'json']), ...outputOptions }),
+  z.strictObject({ format: z.literal('xlsx'), ...tableOptions }),
+  z.strictObject({
+    format: z.literal('csv'),
+    ...tableOptions,
+    delimiter: z
+      .string()
+      .regex(
+        /^[^"\r\n\0]+$/,
+        'Expected a non-empty delimiter without quotes, newlines or null bytes',
+      )
+      .optional(),
+  }),
+]);
 const schema = z
   .strictObject({
     validation,
+    exporters: z.array(exporter).min(1),
+    hierarchy: z
+      .strictObject({
+        includeDirectories: z.boolean(),
+        includeFileName: z.boolean(),
+        includeDescribe: z.boolean(),
+      })
+      .partial(),
     analysis: z
       .strictObject({
         maxDepth: z.number().int().positive(),

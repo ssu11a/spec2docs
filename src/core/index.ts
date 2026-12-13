@@ -1,17 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { analyzeProject } from '../analyzer/project.js';
-import { buildDocumentation } from '../documentation/index.js';
-import { writeJson } from '../exporters/json.js';
+import { buildDocumentation, suitePath } from '../documentation/index.js';
+import { writeExports } from '../exporters/index.js';
+import { planExports, targets, type Artifact } from '../exporters/plan.js';
 import { applyLevels } from '../validation/levels.js';
 import { validateCase } from '../validation/index.js';
-import type { Documentation } from '../documentation/index.js';
 import { parseConfig } from '../analyzer/index.js';
 import { resolveConfig } from '../config/index.js';
 import { discoverProjects } from '../discovery/index.js';
 import type {
   Config,
   ConfigLayer,
+  Grouping,
   CheckResult,
   ProjectSelection,
   ResolvedConfig,
@@ -59,7 +60,9 @@ async function select(
 async function prepare(
   cwd: string,
   overrides: Config,
-): Promise<CheckResult & { document?: Documentation }> {
+  output?: string,
+  grouping?: Grouping,
+): Promise<CheckResult & { artifacts?: Artifact[] }> {
   const { files, diagnostics, config, selections } = await select(cwd, overrides);
   if (!config || !selections) return { files, diagnostics };
   const inputs = new Map<string, string>();
@@ -86,23 +89,37 @@ async function prepare(
 
   if (diagnostics.some((d) => d.severity === 'error')) return { files, diagnostics };
   const testDir = relative(cwd, resolve(cwd, config.testDir)).split(sep).join('/') || '.';
-  const { cases } = buildDocumentation(analysis.tests, testDir);
+  const { cases } = buildDocumentation(analysis.tests, testDir, config.hierarchy);
   const valid = cases.filter((test, index) => {
     const ir = analysis.tests[index]!;
     const issues = applyLevels(
       [...(ir.diagnostics ?? []), ...validateCase(test, ir)],
       config.validation,
     );
-    const testTitle = [...test.suite, test.title].join(' > ');
+    const testTitle = [...suitePath(ir, testDir), test.title].join(' > ');
     for (const issue of issues) diagnostics.push({ ...issue, testTitle, testSource: test.source });
     return !issues.some((issue) => issue.severity === 'error');
   });
-  return {
-    files,
-    diagnostics,
-    document: { cases: valid },
-    summary: { found: cases.length, skipped: cases.length - valid.length },
-  };
+  const roots = new Map<string, string>();
+  for (const test of analysis.tests)
+    if (!roots.has(test.source.filePath)) roots.set(test.source.filePath, test.testDir ?? testDir);
+  try {
+    const artifacts = planExports(
+      { cases: valid },
+      roots,
+      targets(config.exporters, output, grouping, !!overrides.exporters),
+      cwd,
+    );
+    return {
+      files,
+      diagnostics,
+      artifacts,
+      summary: { found: cases.length, skipped: cases.length - valid.length },
+    };
+  } catch (error) {
+    diagnostics.push({ severity: 'error', code: 'C001', message: String(error) });
+    return { files, diagnostics };
+  }
 }
 
 export async function check(cwd: string, overrides: Config = {}): Promise<CheckResult> {
@@ -110,18 +127,24 @@ export async function check(cwd: string, overrides: Config = {}): Promise<CheckR
   return { files, diagnostics, ...(summary && { summary }) };
 }
 
-export async function generate(cwd: string, overrides: Config, output: string) {
-  const { document, diagnostics, summary } = await prepare(cwd, overrides);
-  if (!document) return { diagnostics, count: 0 };
+export async function generate(
+  cwd: string,
+  overrides: Config,
+  output?: string,
+  grouping?: Grouping,
+) {
+  const { artifacts, diagnostics, summary } = await prepare(cwd, overrides, output, grouping);
+  if (!artifacts || !summary) return { diagnostics, count: 0 };
   try {
-    await writeJson(resolve(cwd, output), document);
+    await writeExports(cwd, artifacts);
   } catch (error) {
-    diagnostics.push({
-      severity: 'error',
-      code: 'F003',
-      message: `Cannot write ${output}: ${String(error)}`,
-    });
+    diagnostics.push({ severity: 'error', code: 'F003', message: String(error) });
     return { diagnostics, count: 0 };
   }
-  return { diagnostics, count: document.cases.length, summary };
+  return {
+    diagnostics,
+    count: summary.found - summary.skipped,
+    summary,
+    outputs: artifacts.map((a) => ({ path: a.path, count: a.document.cases.length })),
+  };
 }

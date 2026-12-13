@@ -73,7 +73,7 @@ try {
   for (const ext of ['mts', 'cts'])
     write(
       'consumer.' + ext,
-      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests',validation:{'missing-steps':'error','unresolved-call':'warn'}});",
+      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests',exporters:[{format:'markdown',grouping:'file'},{format:'xlsx',rowMode:'case'}],validation:{'missing-steps':'error','unresolved-call':'warn'}});",
     );
   mkdirSync(join(cwd, 'tests/api'), { recursive: true });
   const marker = "import {writeFileSync} from 'node:fs'; writeFileSync('executed','yes');";
@@ -187,6 +187,28 @@ try {
     ['Products', 'Cart', 'Complete'],
   );
   assert.deepEqual(readdirSync(cwd).sort(), [...before, 'cases.json'].sort());
+  const bundle = run(
+    'generate',
+    '--format',
+    'markdown',
+    '--format',
+    'json',
+    '--format',
+    'csv',
+    '--format',
+    'xlsx',
+    '--output',
+    'bundle',
+  );
+  assert.equal(bundle.status, 1);
+  assert.equal(bundle.stderr, checked.stderr);
+  assert.match(bundle.stdout, /Found 4 \| Generated 3 \| Skipped 1/);
+  const bundleFile = (name) => readFileSync(join(cwd, 'bundle', name));
+  assert.match(bundleFile('api/user.test.md').toString(), /Product Blue Top is present/);
+  assert.match(bundleFile('cases.csv').toString(), /Product Blue Top is present/);
+  assert.doesNotMatch(bundleFile('cases.csv').toString(), /Incomplete/);
+  assert.equal(bundleFile('cases.xlsx').subarray(0, 2).toString(), 'PK');
+  assert.deepEqual(bundleFile('cases.json'), readFileSync(join(cwd, 'cases.json')));
   write('spec2docs.config.ts', 'export default {testDir:42}');
   const invalid = run('check');
   assert.equal(invalid.status, 1);
