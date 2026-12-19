@@ -1,0 +1,13 @@
+v2.id,title,description,preconditions,postconditions,tags,priority,severity,type,behavior,automation,status,is_flaky,layer,steps_type,steps_actions,steps_result,steps_data,milestone_id,milestone,suite_id,suite_parent_id,suite,suite_without_cases,parameters,is_muted
+,,,,,,,,,,,,,,,,,,,,1,,shop,1,,
+,,,,,,,,,,,,,,,,,,,,2,1,Cart,1,,
+,Удаление товара,,,,,,,,,,,,,classic,"1. ""Открыть корзину""
+2. ""Удалить товар""
+	1. ""Подтвердить""
+","1. """"
+2. ""В корзине один товар\nКорзина пуста""
+	1. ""Ошибки нет""
+","1. """"
+2. """"
+	1. """"
+",,,2,1,Cart,,,

@@ -1,0 +1,6 @@
+Title,Section Hierarchy,Description,Priority,Tags,Preconditions,Test Data,Postconditions,Step,Expected Result
+Удаление товара,shop > Cart,,,,,,,1. Открыть корзину,
+,,,,,,,,"2. Удалить товар
+2.1. Подтвердить","2. В корзине один товар
+2.1. Ошибки нет
+2. Корзина пуста"

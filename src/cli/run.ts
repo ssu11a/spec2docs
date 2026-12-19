@@ -1,9 +1,29 @@
 import { Command } from 'commander';
 import { check, generate } from '../core/index.js';
-import type { CheckResult, Config, Format, Grouping, Diagnostic, LocationRef } from '../types.js';
+import type {
+  CheckResult,
+  Config,
+  Preset,
+  Format,
+  Grouping,
+  Diagnostic,
+  LocationRef,
+} from '../types.js';
 
+type Filters = Config & { tag?: string[]; project?: string[]; grep?: string[] };
+function collect(value: string, previous: string[] = []) {
+  return [...previous, value];
+}
 function discoveryOptions(command: Command) {
   return command
+    .argument('[paths...]', 'Test files or directories')
+    .option('--tag <tag>', 'Include exact tag (repeatable)', collect)
+    .option('--project <name>', 'Include Playwright project (repeatable)', collect)
+    .option(
+      '--grep <pattern>',
+      'Match suite and title using a regular expression (repeatable)',
+      collect,
+    )
     .option('--test-dir <path>', 'Test directory')
     .option('--test-match <glob>', 'Include files matching this glob')
     .option('--test-ignore <glob>', 'Exclude files matching this glob')
@@ -57,34 +77,65 @@ export async function run(
     .description('Discover Playwright tests and generate test documentation');
   discoveryOptions(program.command('check'))
     .description('Validate test cases without writing documentation.')
-    .action(async (options: Config) => {
-      const result = await check(cwd, options);
-      report(result.diagnostics);
-      if (!result.summary) return;
-      for (const file of result.files) out(file);
-      totals(result.summary, result.diagnostics, 'Valid');
-    });
+    .action(
+      async (
+        paths: string[],
+        { tag: tags = [], project: projects = [], grep, ...options }: Filters,
+      ) => {
+        const result = await check(cwd, options, {
+          paths,
+          tags,
+          projects,
+          ...(grep !== undefined && { grep }),
+        });
+        report(result.diagnostics);
+        if (!result.summary) return;
+        for (const file of result.files) out(file);
+        totals(result.summary, result.diagnostics, 'Valid');
+      },
+    );
   discoveryOptions(program.command('generate'))
     .description('Validate test cases and export valid cases.')
-    .option(
-      '--format <format>',
-      'Repeat for markdown, json, csv or xlsx',
-      (value: string, previous: string[] = []) => [...previous, value],
-    )
+    .option('--format <format>', 'Repeat for markdown, json, csv or xlsx', collect)
+    .option('--preset <preset>', 'Use generic, qase, testrail, testops or testit')
     .option('--grouping <grouping>', 'Group by project, file or case')
     .option('--output <path>', 'Output path')
     .action(
-      async ({
-        format,
-        output,
-        grouping,
-        ...options
-      }: Config & { format?: Format[]; output?: string; grouping?: Grouping }) => {
-        if (format) options.exporters = format.map((format) => ({ format }));
-        const result = await generate(cwd, options, output, grouping);
+      async (
+        paths: string[],
+        {
+          tag: tags = [],
+          project: projects = [],
+          grep,
+          format,
+          preset,
+          output,
+          grouping,
+          ...options
+        }: Filters & { format?: Format[]; preset?: Preset; output?: string; grouping?: Grouping },
+      ) => {
+        if (preset !== undefined) {
+          if (format && format.length !== 1) {
+            report([
+              { severity: 'error', code: 'C001', message: 'Use only one format with --preset.' },
+            ]);
+            return;
+          }
+          options.exporters = [
+            { format: format?.[0] ?? (preset === 'testit' ? 'xlsx' : 'csv'), preset },
+          ];
+        } else if (format) options.exporters = format.map((format) => ({ format }));
+        const result = await generate(cwd, options, output, grouping, {
+          paths,
+          tags,
+          projects,
+          ...(grep !== undefined && { grep }),
+        });
         report(result.diagnostics);
         if (!result.summary) return;
         for (const { path, count } of result.outputs) out(`Generated ${count} case(s) in ${path}.`);
+        for (const preset of new Set(result.outputs.map((item) => item.preset)))
+          if (preset && preset !== 'generic') out(`Unverified TMS import: ${preset}`);
         totals(result.summary, result.diagnostics, 'Generated');
       },
     );

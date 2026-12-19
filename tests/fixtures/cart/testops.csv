@@ -1,0 +1,10 @@
+name,folder,description,priority,tags,precondition,test_data,postcondition,scenario
+Удаление товара,"[""shop"",""Cart""]",,,,,,,"[step 1] Открыть корзину
+[step 2] Удалить товар
+	[expected 2.1] Expected result
+		[expected.step 2.1.1] В корзине один товар
+	[step 2.2] Подтвердить
+		[expected 2.2.1] Expected result
+			[expected.step 2.2.1.1] Ошибки нет
+	[expected 2.3] Expected result
+		[expected.step 2.3.1] Корзина пуста"

@@ -226,3 +226,85 @@ it('retains the full path of skipped cases when export hierarchy is disabled', a
   expect(await cli()).toBe(1);
   expect(stderr.join(' ')).toContain('[shop > Cart > Lost]');
 });
+
+it('exports configured CSV presets separately and accepts an explicit CLI override', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    `export default {exporters:[{format:'csv',preset:'generic',columns:{title:'Case'}},{format:'csv',preset:'testrail'},{format:'csv',preset:'testops'}]}`,
+  );
+  expect(await cli('--output', 'bundle'), stderr.join(' ')).toBe(0);
+  expect(readFileSync(join(cwd, 'bundle/generic.csv'), 'utf8')).toBe('Case\nУдаление товара\n');
+  for (const name of ['testrail', 'testops'])
+    expect(readFileSync(join(cwd, 'bundle', name + '.csv'), 'utf8')).toBe(
+      readFileSync(`tests/fixtures/cart/${name}.csv`, 'utf8'),
+    );
+  expect(await cli('--output', 'one.csv')).toBe(1);
+  expect(await cli('--preset', 'generic', '--output', 'one.csv')).toBe(0);
+  expect(readFileSync(join(cwd, 'one.csv'), 'utf8')).toBe(
+    readFileSync('tests/fixtures/cart/expected.csv', 'utf8'),
+  );
+});
+
+it('rejects incompatible preset options before replacing files', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(join(cwd, 'one.csv'), 'keep');
+  for (const args of [
+    ['--preset', 'testit'],
+    ['--preset', 'unknown'],
+    ['--preset', 'qase', '--format', 'xlsx'],
+    ['--preset', 'generic', '--format', 'csv', '--format', 'csv'],
+  ]) {
+    expect(await cli(...args, '--output', 'one.csv')).toBe(1);
+    expect(stderr.pop()).toContain('C001');
+  }
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    `export default {exporters:[{format:'csv',preset:'qase',rowMode:'case'}]}`,
+  );
+  expect(await cli('--output', 'one.csv')).toBe(1);
+  expect(readFileSync(join(cwd, 'one.csv'), 'utf8')).toBe('keep');
+});
+
+it('marks TMS imports as unverified and keeps profiles apart for file grouping', async () => {
+  const { cwd, cli, stdout } = setup();
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    `export default {exporters:[{format:'csv',preset:'testrail'},{format:'csv',preset:'testops'}]}`,
+  );
+  expect(await cli('--grouping', 'file', '--output', 'bundle')).toBe(0);
+  for (const name of ['testops', 'testrail']) {
+    expect(readFileSync(join(cwd, 'bundle', name, 'shop/cart.spec.csv'), 'utf8')).toBe(
+      readFileSync(`tests/fixtures/cart/${name}.csv`, 'utf8'),
+    );
+    expect(stdout.join(' ')).toContain(`Unverified TMS import: ${name}`);
+  }
+});
+it('checks each repeated grep and combines valid expressions', async () => {
+  const { cli, stdout, stderr } = setup();
+  expect(await cli('--grep', 'товара', '--grep', 'missing')).toBe(0);
+  expect(stdout.join(' ')).toContain('Found 1');
+  expect(await cli('--grep', '[', '--grep', 'missing')).toBe(1);
+  expect(stderr.join(' ')).toContain('C001');
+});
+it('rejects symlinks in inferred preset directories', async () => {
+  const { cwd, cli, stderr } = setup();
+  writeFileSync(
+    join(cwd, 'spec2docs.config.ts'),
+    `export default {exporters:[{format:'csv',preset:'testrail'},{format:'csv',preset:'testops'}]}`,
+  );
+  mkdirSync(join(cwd, 'bundle'));
+  mkdirSync(join(cwd, 'external'));
+  symlinkSync(join(cwd, 'external'), join(cwd, 'bundle/testrail'), 'junction');
+  expect(await cli('--grouping', 'file', '--output', 'bundle')).toBe(1);
+  expect(stderr.join(' ')).toContain('F003');
+  expect(existsSync(join(cwd, 'external/shop/cart.spec.csv'))).toBe(false);
+});
+
+it('writes the Qase reference file to the default preset path', async () => {
+  const { cwd, cli } = setup();
+  expect(await cli('--preset', 'qase', '--format', 'csv')).toBe(0);
+  expect(readFileSync(join(cwd, 'docs/test-cases/qase.csv'), 'utf8')).toBe(
+    readFileSync('tests/fixtures/cart/qase.csv', 'utf8'),
+  );
+});

@@ -2,7 +2,7 @@ import { readdir, type Dirent } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { posix, relative, resolve, sep, win32 } from 'node:path';
 import { glob } from 'tinyglobby';
-import type { ResolvedConfig, ProjectSelection } from '../types.js';
+import type { ResolvedConfig, ProjectSelection, Selection } from '../types.js';
 
 async function scan(cwd: string, config: ResolvedConfig): Promise<string[]> {
   const match = config.testMatch.filter((p) => typeof p === 'string');
@@ -89,9 +89,10 @@ export async function discover(cwd: string, config: ResolvedConfig): Promise<str
   return [...(await discoverProjects(cwd, config)).keys()];
 }
 
+export type Candidate = { suite: string[]; title: string; tags?: string[] };
 export function selectProjects(
   projects: ProjectSelection[],
-  test: { title: string; suite: string[]; tags?: string[]; source: { filePath: string } },
+  test: Candidate & { source: { filePath: string } },
 ) {
   const selected = projects.filter(({ name, testDir, grep, grepInvert }) => {
     const file = posix.relative(testDir, test.source.filePath);
@@ -105,4 +106,57 @@ export function selectProjects(
     projects: [...new Set(selected.map((p) => p.name).filter(Boolean))],
     testDir: selected[0].testDir,
   };
+}
+
+export async function filterSelection(
+  cwd: string,
+  config: ResolvedConfig,
+  selection: Selection = {},
+) {
+  const files = new Set<string>();
+  const directories: string[] = [];
+  for (const path of new Set(selection.paths)) {
+    if (!path.trim()) throw new Error('Expected a non-empty test path.');
+    const absolute = resolve(cwd, path);
+    const info = await stat(absolute);
+    if (info.isFile()) files.add(absolute);
+    else if (info.isDirectory())
+      directories.push(absolute.endsWith(sep) ? absolute : absolute + sep);
+    else throw new Error('Expected a file or directory: ' + path);
+  }
+  function acceptsFile(file: string) {
+    if (!files.size && !directories.length) return true;
+    const absolute = resolve(cwd, file);
+    return files.has(absolute) || directories.some((dir) => absolute.startsWith(dir));
+  }
+  const requested = new Set(selection.projects);
+  for (const name of requested) {
+    if (
+      !name.trim() ||
+      config.excludeProjects?.includes(name) ||
+      !config.projects?.some((p) => p.name === name)
+    )
+      throw new Error('Unknown or excluded --project: ' + name);
+  }
+  const filtered = requested.size
+    ? {
+        ...config,
+        projects: (config.projects ?? []).filter((project) => requested.has(project.name ?? '')),
+      }
+    : config;
+  const tags = new Set(selection.tags);
+  for (const tag of tags) if (!tag.trim()) throw new Error('Expected a non-empty --tag.');
+  const patterns = (selection.grep ?? []).map((expression) => {
+    if (!expression.trim()) throw new Error('Expected a non-empty --grep.');
+    try {
+      return new RegExp(expression);
+    } catch (error) {
+      throw new Error('Invalid --grep: ' + String(error));
+    }
+  });
+  function acceptsTest(test: Candidate) {
+    if (tags.size && !test.tags?.some((tag) => tags.has(tag))) return false;
+    return !patterns.length || matches(patterns, [...test.suite, test.title].join(' > '));
+  }
+  return { config: filtered, acceptsFile, acceptsTest };
 }

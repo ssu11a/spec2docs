@@ -1,6 +1,6 @@
 {
   "name": "spec2docs",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Statically validate and document Playwright tests",
   "license": "UNLICENSED",
   "private": true,

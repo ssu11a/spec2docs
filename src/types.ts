@@ -36,7 +36,10 @@ export const ruleNames = {
 type RuleName = (typeof ruleNames)[keyof typeof ruleNames];
 export type Format = 'markdown' | 'json' | 'csv' | 'xlsx';
 export type Grouping = 'project' | 'file' | 'case';
+export type Selection = { paths?: string[]; tags?: string[]; projects?: string[]; grep?: string[] };
+export type Preset = 'generic' | 'qase' | 'testrail' | 'testops' | 'testit';
 export type ExportOptions = {
+  preset?: Preset;
   format: Format;
   grouping?: Grouping;
   output?: string;

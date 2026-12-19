@@ -73,7 +73,7 @@ try {
   for (const ext of ['mts', 'cts'])
     write(
       'consumer.' + ext,
-      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests',exporters:[{format:'markdown',grouping:'file'},{format:'xlsx',rowMode:'case'}],validation:{'missing-steps':'error','unresolved-call':'warn'}});",
+      "import {defineConfig, type Config} from 'spec2docs'; const config: Config = defineConfig({testDir:'tests',exporters:[{format:'markdown',grouping:'file'},{format:'xlsx',preset:'testit'}],validation:{'missing-steps':'error','unresolved-call':'warn'}});",
     );
   mkdirSync(join(cwd, 'tests/api'), { recursive: true });
   const marker = "import {writeFileSync} from 'node:fs'; writeFileSync('executed','yes');";
@@ -209,6 +209,25 @@ try {
   assert.doesNotMatch(bundleFile('cases.csv').toString(), /Incomplete/);
   assert.equal(bundleFile('cases.xlsx').subarray(0, 2).toString(), 'PK');
   assert.deepEqual(bundleFile('cases.json'), readFileSync(join(cwd, 'cases.json')));
+  const selected = run(
+    'generate',
+    'tests/api',
+    '--tag',
+    '@api',
+    '--project',
+    'web',
+    '--project',
+    'mobile',
+    '--grep',
+    'Products',
+    '--preset',
+    'testit',
+    '--output',
+    'feature.xlsx',
+  );
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.match(selected.stdout, /Found 1 \| Generated 1/);
+  assert.equal(readFileSync(join(cwd, 'feature.xlsx')).subarray(0, 2).toString(), 'PK');
   write('spec2docs.config.ts', 'export default {testDir:42}');
   const invalid = run('check');
   assert.equal(invalid.status, 1);

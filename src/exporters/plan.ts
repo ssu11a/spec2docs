@@ -3,6 +3,7 @@ import { basename, join, posix, resolve, dirname, extname } from 'node:path';
 import type { Documentation } from '../documentation/index.js';
 import type { ExportOptions, Format, Grouping } from '../types.js';
 
+type Target = ExportOptions & { sharedDirectory?: string };
 export type Artifact = {
   directory?: string;
   path: string;
@@ -28,7 +29,7 @@ function slug(title: string) {
 export function planExports(
   doc: Documentation,
   roots: Map<string, string>,
-  exporters: ExportOptions[] = [{ format: 'markdown' }],
+  exporters: Target[] = [{ format: 'markdown' }],
   cwd = process.cwd(),
 ): Artifact[] {
   const plans: Artifact[] = [];
@@ -46,7 +47,11 @@ export function planExports(
         'Invalid output ' + output + ' for format ' + format + ' and grouping ' + grouping + '.',
       );
     if (grouping === 'project') {
-      plans.push({ path: output ?? join(defaultDirectory, 'cases' + ext), document: doc, options });
+      plans.push({
+        path: output ?? join(defaultDirectory, (options.preset ?? 'cases') + ext),
+        document: doc,
+        options,
+      });
       continue;
     }
     const groups = new Map<string, Documentation>();
@@ -65,8 +70,9 @@ export function planExports(
         posix.isAbsolute(source)
       )
         throw new Error('Source outside testDir: ' + file);
-      const directory = output ?? defaultDirectory;
-      const stem = join(directory, relativeStem);
+      const directory = options.sharedDirectory ?? output ?? defaultDirectory;
+      const profile = (!output || options.sharedDirectory) && options.preset;
+      const stem = join(directory, profile || '', relativeStem);
       if (grouping === 'file') plans.push({ directory, path: stem + ext, document, options });
       else
         document.cases.forEach((test, i) => {
@@ -116,12 +122,19 @@ export function targets(
   output?: string,
   grouping?: Grouping,
   explicitFormat = false,
-): ExportOptions[] {
+): Target[] {
   if (grouping !== undefined && !['project', 'file', 'case'].includes(grouping))
     throw new Error('Expected --grouping project, file or case.');
   if (output !== undefined && !output.trim()) throw new Error('Expected a non-empty output.');
   const suffix = output ? extname(output).toLowerCase() : '';
   const inferred = (Object.keys(extensions) as Format[]).find((key) => extensions[key] === suffix);
+  if (
+    inferred &&
+    !explicitFormat &&
+    configured &&
+    configured.filter((item) => item.format === inferred).length > 1
+  )
+    throw new Error('Ambiguous output format. Select --preset or --format.');
   const list: ExportOptions[] =
     inferred && !explicitFormat
       ? [
@@ -136,12 +149,15 @@ export function targets(
     throw new Error('Unsupported output extension: ' + suffix);
   if (inferred && list.length > 1) throw new Error('Use an output directory for multiple formats.');
   return list.map((item) => {
-    const options = { ...item, ...(grouping && { grouping }) };
+    const options: Target = { ...item, ...(grouping && { grouping }) };
     if (output) {
       const project =
         options.grouping === 'project' || (!options.grouping && options.format !== 'markdown');
+      if (!project && list.length > 1 && options.preset) options.sharedDirectory = output;
       options.output =
-        project && !inferred ? join(output, 'cases' + extensions[options.format]) : output;
+        project && !inferred
+          ? join(output, (options.preset ?? 'cases') + extensions[options.format])
+          : output;
     }
     return options;
   });

@@ -8,9 +8,10 @@ import { applyLevels } from '../validation/levels.js';
 import { validateCase } from '../validation/index.js';
 import { parseConfig } from '../analyzer/index.js';
 import { resolveConfig } from '../config/index.js';
-import { discoverProjects } from '../discovery/index.js';
+import { discoverProjects, filterSelection, type Candidate } from '../discovery/index.js';
 import type {
   Config,
+  Selection,
   ConfigLayer,
   Grouping,
   CheckResult,
@@ -21,8 +22,13 @@ import type {
 async function select(
   cwd: string,
   overrides: Config,
+  selection: Selection,
 ): Promise<
-  CheckResult & { config?: ResolvedConfig; selections?: Map<string, ProjectSelection[]> }
+  CheckResult & {
+    config?: ResolvedConfig;
+    acceptsTest?: (test: Candidate) => boolean;
+    selections?: Map<string, ProjectSelection[]>;
+  }
 > {
   const layers: ConfigLayer[] = [];
   for (const kind of ['playwright', 'spec2docs'] as const) {
@@ -44,9 +50,31 @@ async function select(
     { kind: 'cli', values: overrides, sources: {}, diagnostics: [] },
   ]);
   if (!config) return { files: [], diagnostics };
+  let filters;
   try {
-    const selections = await discoverProjects(cwd, config);
-    return { selections, files: [...selections.keys()], diagnostics, config };
+    filters = await filterSelection(cwd, config, selection);
+  } catch (error) {
+    diagnostics.push({ severity: 'error', code: 'C001', message: String(error) });
+    return { files: [], diagnostics };
+  }
+  try {
+    const selections = await discoverProjects(cwd, filters.config);
+    for (const file of selections.keys()) if (!filters.acceptsFile(file)) selections.delete(file);
+    if (selection.paths?.length && !selections.size) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'C001',
+        message: 'No test files match the selected paths.',
+      });
+      return { files: [], diagnostics };
+    }
+    return {
+      selections,
+      acceptsTest: filters.acceptsTest,
+      files: [...selections.keys()],
+      diagnostics,
+      config,
+    };
   } catch (error) {
     diagnostics.push({
       severity: 'error',
@@ -62,8 +90,13 @@ async function prepare(
   overrides: Config,
   output?: string,
   grouping?: Grouping,
+  selection: Selection = {},
 ): Promise<CheckResult & { artifacts?: Artifact[] }> {
-  const { files, diagnostics, config, selections } = await select(cwd, overrides);
+  const { files, diagnostics, config, selections, acceptsTest } = await select(
+    cwd,
+    overrides,
+    selection,
+  );
   if (!config || !selections) return { files, diagnostics };
   const inputs = new Map<string, string>();
   for (const file of files) {
@@ -80,7 +113,7 @@ async function prepare(
     }
     inputs.set(file, text);
   }
-  const analysis = analyzeProject(cwd, inputs, config, selections);
+  const analysis = analyzeProject(cwd, inputs, config, selections, acceptsTest);
   // Failure to enumerate declarations must remain fatal even when a case rule is disabled.
   for (const issue of analysis.diagnostics) {
     if (issue.code === 'A001') diagnostics.push(...applyLevels([issue], config.validation));
@@ -122,8 +155,18 @@ async function prepare(
   }
 }
 
-export async function check(cwd: string, overrides: Config = {}): Promise<CheckResult> {
-  const { files, diagnostics, summary } = await prepare(cwd, overrides);
+export async function check(
+  cwd: string,
+  overrides: Config = {},
+  selection: Selection = {},
+): Promise<CheckResult> {
+  const { files, diagnostics, summary } = await prepare(
+    cwd,
+    overrides,
+    undefined,
+    undefined,
+    selection,
+  );
   return { files, diagnostics, ...(summary && { summary }) };
 }
 
@@ -132,8 +175,15 @@ export async function generate(
   overrides: Config,
   output?: string,
   grouping?: Grouping,
+  selection: Selection = {},
 ) {
-  const { artifacts, diagnostics, summary } = await prepare(cwd, overrides, output, grouping);
+  const { artifacts, diagnostics, summary } = await prepare(
+    cwd,
+    overrides,
+    output,
+    grouping,
+    selection,
+  );
   if (!artifacts || !summary) return { diagnostics, count: 0 };
   try {
     await writeExports(cwd, artifacts);
@@ -145,6 +195,10 @@ export async function generate(
     diagnostics,
     count: summary.found - summary.skipped,
     summary,
-    outputs: artifacts.map((a) => ({ path: a.path, count: a.document.cases.length })),
+    outputs: artifacts.map((a) => ({
+      path: a.path,
+      preset: a.options.preset,
+      count: a.document.cases.length,
+    })),
   };
 }

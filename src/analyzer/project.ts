@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Project, ts } from 'ts-morph';
 import type { Analysis } from '../ir/index.js';
-import { selectProjects } from '../discovery/index.js';
+import { selectProjects, type Candidate } from '../discovery/index.js';
 import type { ProjectSelection, ResolvedConfig } from '../types.js';
 import { CallResolver } from './resolver.js';
 import { analyzeSource } from './spec.js';
@@ -12,6 +12,7 @@ export function analyzeProject(
   inputs: Map<string, string>,
   config: ResolvedConfig,
   selections: Map<string, ProjectSelection[]>,
+  acceptsTest: (test: Candidate) => boolean = () => true,
 ): Analysis {
   const path = resolve(cwd, config.tsconfig);
   const hasConfig = existsSync(path);
@@ -60,6 +61,7 @@ export function analyzeProject(
         },
         select(candidate) {
           recognized = true;
+          if (!acceptsTest(candidate)) return;
           return selectProjects(selections.get(filePath) ?? [], {
             ...candidate,
             source: { filePath },

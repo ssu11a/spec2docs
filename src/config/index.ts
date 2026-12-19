@@ -62,21 +62,39 @@ const tableOptions = {
     .pipe(z.record(z.string(), pathOrGlob))
     .optional(),
 };
-const exporter = z.discriminatedUnion('format', [
-  z.strictObject({ format: z.enum(['markdown', 'json']), ...outputOptions }),
-  z.strictObject({ format: z.literal('xlsx'), ...tableOptions }),
-  z.strictObject({
-    format: z.literal('csv'),
-    ...tableOptions,
-    delimiter: z
-      .string()
-      .regex(
-        /^[^"\r\n\0]+$/,
-        'Expected a non-empty delimiter without quotes, newlines or null bytes',
-      )
-      .optional(),
-  }),
-]);
+const exporter = z
+  .discriminatedUnion('format', [
+    z.strictObject({ format: z.enum(['markdown', 'json']), ...outputOptions }),
+    z.strictObject({
+      format: z.literal('xlsx'),
+      preset: z.literal('testit').optional(),
+      ...tableOptions,
+    }),
+    z.strictObject({
+      format: z.literal('csv'),
+      preset: z.enum(['generic', 'qase', 'testrail', 'testops']).optional(),
+      ...tableOptions,
+      delimiter: z
+        .string()
+        .regex(
+          /^[^"\r\n\0]+$/,
+          'Expected a non-empty delimiter without quotes, newlines or null bytes',
+        )
+        .optional(),
+    }),
+  ])
+  .superRefine((item, ctx) => {
+    if (
+      'preset' in item &&
+      item.preset &&
+      item.preset !== 'generic' &&
+      (item.columns || item.rowMode || 'delimiter' in item)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Named TMS presets use fixed columns, row mode and delimiter.',
+      });
+  });
 const schema = z
   .strictObject({
     validation,
